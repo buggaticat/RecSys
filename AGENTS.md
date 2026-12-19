@@ -3,7 +3,8 @@
 ## Project goals
 
 - Build a reproducible, CPU-first short-video recommender. Use KuaiRand-Pure for the first benchmark and KuaiRand-27K for the scale experiment.
-- Test two questions with controlled comparisons. Does video metadata improve retrieval for lightly exposed items? Does an auxiliary like prediction head improve long-view ranking on randomly exposed videos?
+- Let viewers type and confirm editable interests and ask to see more or less of each topic. Use explicit interests to support a first feed for people with little watch history.
+- Compare topic-aware and global popularity in simulated onboarding, compare two-tower retrieval with and without video metadata, and test whether a like prediction head improves long-view ranking on randomly exposed videos.
 - Deliver a runnable benchmark, a report with baselines and uncertainty, and a local top-10 feed with replay and latency measurements. A well-supported null result completes the research milestone.
 - Start with one small end-to-end slice. Pin Pure, split the standard log chronologically, and evaluate a training-only popularity baseline before adding learned models.
 - Use `PROJECT_PLAN.md` for scope and phase exit criteria, `TRAINING_PLAYBOOK.md` for experiment decisions and diagnostics, and `SYSTEM_DESIGN.md` for the production architecture exercise.
