@@ -3,7 +3,7 @@
 ## Project goals
 
 - Build a reproducible, CPU-first short-video recommender. Use KuaiRand-Pure for the first benchmark and KuaiRand-27K for the scale experiment.
-- Let viewers type and confirm editable interests and ask to see more or less of each topic. Use explicit interests to support a first feed for people with little watch history.
+- Let viewers go straight to a usable feed or type and confirm editable interests. Use popularity when both interests and history are empty. Carry both paths through replay and browser checks. See `OPTIONAL_INTERESTS_DESIGN.md`.
 - Compare topic-aware and global popularity in simulated onboarding, compare two-tower retrieval with and without video metadata, and test whether a like prediction head improves long-view ranking on randomly exposed videos.
 - Deliver a runnable benchmark, a report with baselines and uncertainty, and a local top-10 feed with replay and latency measurements. A well-supported null result completes the research milestone.
 - Start with one small end-to-end slice. Pin Pure, split the standard log chronologically, and evaluate a training-only popularity baseline before adding learned models.
