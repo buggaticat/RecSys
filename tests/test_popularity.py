@@ -3,8 +3,10 @@
 import csv
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 
+from recsys.feed import empty_profile_feed
 from recsys.popularity import benchmark_popularity
 
 
@@ -72,3 +74,39 @@ class PopularityTest(unittest.TestCase):
         result = benchmark_popularity(self.root, self.catalog, self.output)
         self.assertEqual(result["recall_at_k"], 0.0)
         self.assertIsNone(result["eligible_recall_at_k"])
+
+    def test_empty_feed_filters_dates_and_returns_stable_unique_results(self) -> None:
+        self.write(
+            self.catalog, ("video_id", "upload_dt"),
+            [(1, "2022-04-20"), (2, ""), (3, "2022-04-23"), (4, "2022-04-20"),
+             (5, "2022-04-22"), (6, "")],
+        )
+        self.write_split("standard_train", [
+            (1, 20220421, 1, 1, 0), (2, 20220421, 2, 0, 0),
+            (3, 20220421, 3, 1, 0), (3, 20220421, 4, 1, 0),
+        ])
+        self.write_split("standard_validation", [(5, 20220422, 1, 1, 0), (1, 20220422, 2, 1, 0)])
+        benchmark_popularity(self.root, self.catalog, self.output)
+
+        day = date(2022, 4, 22)
+        result = empty_profile_feed(self.root, self.catalog, self.output, day)
+        self.assertEqual([item["video_id"] for item in result["items"]], [1, 2, 4])
+        self.assertEqual(result["returned"], 3)
+        self.assertEqual(result["shortfall"], 7)
+        self.assertEqual(result, empty_profile_feed(self.root, self.catalog, self.output, day))
+        limited = empty_profile_feed(self.root, self.catalog, self.output, day, limit=2)
+        self.assertEqual(limited["items"], result["items"][:2])
+        self.assertEqual(limited["shortfall"], 0)
+        next_day = empty_profile_feed(self.root, self.catalog, self.output, date(2022, 4, 23))
+        self.assertEqual([item["video_id"] for item in next_day["items"]], [3, 1, 2, 4, 5])
+
+    def test_empty_feed_rejects_stale_catalog_early_date_and_duplicate_scores(self) -> None:
+        benchmark_popularity(self.root, self.catalog, self.output)
+        with self.assertRaisesRegex(ValueError, "after the popularity training"):
+            empty_profile_feed(self.root, self.catalog, self.output, date(2022, 4, 21))
+        self.write(self.output / "popularity.csv", ("video_id", "training_long_views"), [(1, 1), (1, 1)])
+        with self.assertRaisesRegex(ValueError, "duplicate video ID"):
+            empty_profile_feed(self.root, self.catalog, self.output, date(2022, 4, 22))
+        self.write(self.catalog, ("video_id", "upload_dt"), [(1, "2022-04-19")])
+        with self.assertRaisesRegex(ValueError, "differs from the popularity run"):
+            empty_profile_feed(self.root, self.catalog, self.output, date(2022, 4, 22))

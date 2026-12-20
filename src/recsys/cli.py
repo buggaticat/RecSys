@@ -3,10 +3,12 @@
 import argparse
 import csv
 import json
+from datetime import date
 from importlib.metadata import version
 from pathlib import Path
 
 from recsys.data import prepare_splits
+from recsys.feed import empty_profile_feed
 from recsys.popularity import benchmark_popularity
 
 
@@ -36,6 +38,13 @@ def main() -> None:
     ranking.add_argument("--output-dir", type=Path, required=True, help="New directory for results.")
     ranking.add_argument("--epochs", type=int, default=40, help="Maximum training epochs (default: 40).")
     ranking.add_argument("--seed", type=int, default=0, help="Training seed (default: 0).")
+    feed = commands.add_parser("feed", help="Return an eligible popularity feed for an empty profile.")
+    feed.add_argument("--splits-dir", type=Path, required=True, help="Prepared split directory.")
+    feed.add_argument("--catalog", type=Path, required=True, help="Pure video basic metadata CSV.")
+    feed.add_argument("--popularity-run", type=Path, required=True, help="Existing popularity benchmark directory.")
+    feed.add_argument("--as-of", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD",
+                      help="Availability at the start of the supplied event date, after training.")
+    feed.add_argument("--limit", type=int, default=10, help="Maximum videos to return (default: 10).")
     args = parser.parse_args()
 
     if args.command is None:
@@ -46,6 +55,8 @@ def main() -> None:
             result = prepare_splits(args.raw_dir, args.output_dir)["splits"]
         elif args.command == "benchmark-popularity":
             result = benchmark_popularity(args.splits_dir, args.catalog, args.output_dir, args.k)
+        elif args.command == "feed":
+            result = empty_profile_feed(args.splits_dir, args.catalog, args.popularity_run, args.as_of, args.limit)
         else:
             try:
                 from recsys.ranking import RankingConfig, benchmark_ranking

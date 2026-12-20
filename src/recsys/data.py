@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import date
@@ -192,3 +193,19 @@ def parse_impression(
     if long_view not in (0, 1):
         raise ValueError(f"{location}: long_view must be 0 or 1.")
     return Impression(user_id, video_id, event_day, time_ms, long_view)
+
+
+def read_prepared_split(path: Path, split: str) -> Iterator[tuple[str, Impression]]:
+    """Read prepared impressions with their stable IDs and verify their split."""
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream, strict=True)
+        header = reader.fieldnames or []
+        missing = (REQUIRED | {ROW_ID}) - set(header)
+        if missing or len(set(header)) != len(header):
+            raise ValueError(f"{path.name}: invalid split header. Missing columns: {sorted(missing)}")
+        for row in reader:
+            location = f"{path.name}, line {reader.line_num}"
+            event = parse_impression(row, location, *WINDOWS[split])
+            if not row[ROW_ID].strip():
+                raise ValueError(f"{location}: missing impression_id.")
+            yield row[ROW_ID], event
