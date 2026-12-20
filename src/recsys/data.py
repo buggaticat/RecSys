@@ -27,6 +27,15 @@ REQUIRED = {"user_id", "video_id", "date", "time_ms", "long_view", "is_rand"}
 ROW_ID = "impression_id"
 
 
+@dataclass(frozen=True, slots=True)
+class Impression:
+    user_id: int
+    video_id: int
+    event_day: int
+    time_ms: int
+    long_view: int
+
+
 @dataclass
 class SplitCounts:
     rows: int = 0
@@ -104,14 +113,14 @@ def _write_splits(raw_dir: Path, pending: Path) -> dict:
                     rows = 0
                     for rows, row in enumerate(reader, start=1):
                         location = f"{filename}, line {reader.line_num}"
-                        user_id, video_id, event_day, long_view = _validate_row(
+                        event = parse_impression(
                             row, location, exposure, first_day, last_day
                         )
                         split = next(
                             (
                                 name
                                 for name, (policy, start, end) in WINDOWS.items()
-                                if policy == exposure and start <= event_day <= end
+                                if policy == exposure and start <= event.event_day <= end
                             ),
                             None,
                         )
@@ -120,7 +129,7 @@ def _write_splits(raw_dir: Path, pending: Path) -> dict:
                             continue
                         row[ROW_ID] = f"{filename}:{rows}"
                         writers[split].writerow(row)
-                        counts[split].add(user_id, video_id, long_view)
+                        counts[split].add(event.user_id, event.video_id, event.long_view)
 
                     current = os.fstat(binary.fileno())
                     if (current.st_size, current.st_mtime_ns) != (
@@ -158,9 +167,10 @@ def _validate_header(filename: str, header: list[str], fields: list[str]) -> Non
         raise ValueError(f"{filename} has a different set of columns from the first log.")
 
 
-def _validate_row(
+def parse_impression(
     row: dict[str, str], location: str, exposure: int, first_day: int, last_day: int
-) -> tuple[int, int, int, int]:
+) -> Impression:
+    """Parse a row and enforce the source file's dates and exposure policy."""
     if None in row or None in row.values():
         raise ValueError(f"{location}: row does not match its CSV header.")
     try:
@@ -181,4 +191,4 @@ def _validate_row(
         raise ValueError(f"{location}: is_rand must be {exposure} for this file.")
     if long_view not in (0, 1):
         raise ValueError(f"{location}: long_view must be 0 or 1.")
-    return user_id, video_id, event_day, long_view
+    return Impression(user_id, video_id, event_day, time_ms, long_view)
