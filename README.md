@@ -47,6 +47,18 @@ The CPU factorization machine predicts `long_view` from five categorical fields:
 Both methods score every standard validation impression in source order, including repeat exposures. The benchmark uses stable source-order tie breaking for nDCG@5 and half-credit for tied scores in AUC. nDCG@5 averages all users, with zero for users without positives. GAUC averages users with both classes, weighted by their positive counts. The selection metric is the mean of GAUC and nDCG@5. Validation selects the retained epoch. Test logs stay sealed. [TechJam protocol](https://github.com/TimSeah/TikTokTechJam2026/blob/main/docs/problem_statement.md#24-available-resources--data) · [Starter-kit details](https://github.com/DhairyaKakkar/TikTok-TechJam-2026/blob/main/NOTES_STARTER_KIT.md)
 
 A completed run writes `metrics.json` with hyperparameters, input hashes, per-epoch metrics, validation slices, and paired user-bootstrap intervals. It saves the model arrays and encoder in `factorization_machine.npz`, and one row per impression in `validation_predictions.csv`. Use a new output directory for every run. These are logged-impression metrics and describe a different evaluation population from the retrieval Recall@100 benchmark.
+
+### KuaiRand-Pure validation result
+
+The seed-0 run trained on 1,141,112 impressions and scored all 124,909 validation impressions from 22,377 users. It selected epoch 7 of 11 and finished in 104 seconds on CPU.
+
+| Model | GAUC | nDCG@5 | Mean |
+| --- | ---: | ---: | ---: |
+| Smoothed item popularity | 0.6387 | 0.5227 | 0.5807 |
+| Local factorization machine | 0.6671 | 0.5358 | 0.6015 |
+| Published TechJam validation reference | 0.6674 | 0.5357 | 0.6016 |
+
+The local model improved the mean by **0.0207**, with a **95% paired user-bootstrap interval of +0.0184 to +0.0232** for the fixed checkpoint on this validation set. Those intervals describe the observed validation population after epoch selection. The overall gain did not hold on every surface. Tab 4 had validation nDCG@5 of 0.5457 for the FM and 0.5467 for popularity across 7,877 impressions. The [run metrics](runs/ranking-pure-v1/metrics.json) contain all duration and surface slices. All 124,909 logits reproduced from the saved weights and encoder. [Published TechJam reference](https://github.com/TimSeah/TikTokTechJam2026/blob/main/docs/problem_statement.md#24-available-resources--data)
 ## Explore KuaiRand-Pure
 
 Open [the executed notebook](notebooks/kuairand_pure_eda.ipynb) in VS Code or Jupyter to see the charts and aggregated results. The [EDA report](notebooks/KUAIRAND_PURE_EDA_REPORT.md) explains the findings and the follow-up experiments they motivate.
