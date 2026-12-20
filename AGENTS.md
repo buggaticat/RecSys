@@ -34,6 +34,10 @@
 - Check duration, prior exposure, and history-length slices as appropriate. Report sample sizes and uncertainty, including inconclusive results. Require external evidence before claiming online gains from offline replay.
 - Verify batch and serving parity on fixed requests. Compare HNSW with exact search and compare the pre-ranking cascade with fine-ranking the full candidate pool. Record the quality and latency tradeoffs before promoting a bundle.
 
+## Project journal
+
+Update `PROJECT_JOURNAL.md` after meaningful decisions, experiments, failed attempts, and milestones. Use Singapore time and include the reason, outcome or open question, and links to relevant runs or commits. Use date-only precision when the recorded time is unknown.
+
 ## Shared workspace
 
 At the start of work, read `C:\Agents\AGENTS.md`, `C:\Agents\context\about-sean.md`, and `C:\Agents\context\recent.md` if the shared workspace is available. Follow its record and commit guidance. Keep project facts in this repository. Explain the reasons for material SWE and ML choices in handoffs.
