@@ -9,6 +9,9 @@ description = "A CPU-first short-video recommendation benchmark on KuaiRand."
 readme = "README.md"
 requires-python = ">=3.11"
 
+[project.optional-dependencies]
+ranking = ["numpy>=1.26"]
+
 [project.scripts]
 recsys = "recsys.cli:main"
 
