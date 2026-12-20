@@ -35,6 +35,18 @@ The run saves `popularity.csv`, one result for each validation target in `valida
 
 The reference run on full Pure standard validation achieved **20.65% Recall@100** with 8,081 hits across 39,132 long-view impressions. All validation targets were eligible and every query received 100 candidates.
 
+## Explore KuaiRand-Pure
+
+Open [the executed notebook](notebooks/kuairand_pure_eda.ipynb) in VS Code or Jupyter to see the charts and aggregated results. The [EDA report](notebooks/KUAIRAND_PURE_EDA_REPORT.md) explains the findings and the follow-up experiments they motivate.
+
+For a fresh run, prepare the splits and popularity artifacts using the commands above. Install the analysis dependencies in the Python environment you select as the notebook kernel.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pandas numpy matplotlib ipykernel
+```
+
+Select that kernel and choose **Run All**. The notebook reads the standard training and validation logs and the popularity artifacts from the paths above. It checks the benchmark input hashes before producing results.
+
 ## Project documents
 
 - [Agent instructions](AGENTS.md) define coding and experiment practices.
