@@ -67,7 +67,7 @@ def recommend(bundle: Bundle, interests: Mapping[str, str], history: Sequence[tu
         "H": matching(watched, explicit=False),
         "P": ((video, None) for video in pool if video.video_id not in used),
     }
-    reasons = {"T": "Matches {}", "H": "Similar to {} videos you watched", "P": "Popular in this catalog"}
+    reasons = {"T": "Matches {}", "H": "Because you liked or watched {}", "P": "Popular in this catalog"}
     names = {"T": "interest", "H": "history", "P": "popularity"}
     slots = SLOTS[bool(declared), bool(watched)]
     page = []

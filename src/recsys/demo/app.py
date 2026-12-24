@@ -108,7 +108,7 @@ def create_app(bundle: Bundle, store: Store) -> FastAPI:
 
 
 def _card(item: dict) -> dict:
-    video = item["video"]
+    video, chooser = item["video"], item["topic"]
     return {
         "video_id": video.video_id, "creator_id": video.creator_id, "caption": video.caption,
         "cover_text": video.cover_text, "duration_ms": video.duration_ms,
@@ -116,4 +116,6 @@ def _card(item: dict) -> dict:
         "training_long_views": video.training_long_views,
         "topics": [{"id": topic, "label": BY_ID[topic].label} for topic in video.topics],
         "source": item["source"], "reason": item["reason"],
+        # The topic that chose this video, so the page can offer "more" or "less" of exactly that.
+        "topic": {"id": chooser, "label": BY_ID[chooser].label} if chooser else None,
     }

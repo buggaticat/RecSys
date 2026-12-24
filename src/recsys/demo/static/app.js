@@ -1,180 +1,321 @@
 const SPEED = 4;            // KuaiRand has no footage, so playback is a clock running at 4x.
 const PAGE = 8;
 const UNKNOWN_LENGTH = 18000;
+const TIMEOUT_MS = 8000;
+const MAX_INTERESTS = 30;
 const $ = (selector, root = document) => root.querySelector(selector);
+const make = (tag, properties) => Object.assign(document.createElement(tag), properties);
 const feed = $("#feed");
 const editor = $("#editor");
+const toastBox = $("#toast");
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const touch = matchMedia("(pointer: coarse)");
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const segmenter = new Intl.Segmenter();
+const graphemes = (text) => [...segmenter.segment(text)].map((part) => part.segment);
+const HAN = /[\u3400-\u9fff]/;
 
-let session = localStorage.getItem("recsys-session");
+let session = recall();
 let profile = { interests: [], revision: 0 };
 let active = null;
 let lastPage = [];
 let ended = false;
 let edited = false;
+let started = false;
+let owed = Infinity;        // The widest refresh that failed, so the next load repeats it.
 let saving = Promise.resolve();
 let sending = Promise.resolve();
 let loading = Promise.resolve();
+const unsent = [];
 
 // ---------- Server ----------
+// When site data is blocked the session lives in memory until the page reloads.
+function recall() {
+  try { return localStorage.getItem("recsys-session"); } catch { return null; }
+}
+function remember(value) {
+  try {
+    if (value) localStorage.setItem("recsys-session", value);
+    else localStorage.removeItem("recsys-session");
+  } catch { /* Nothing to store it in. */ }
+}
+
 async function api(path, { method = "GET", body } = {}) {
   const headers = session ? { "X-Session": session } : {};
   if (body) headers["Content-Type"] = "application/json";
-  const response = await fetch(`/api/${path}`, { method, headers, body: body && JSON.stringify(body) });
-  if (!response.ok) throw Object.assign(new Error(`${path}: ${response.status}`), { status: response.status });
+  let response;
+  try {
+    // Without a time limit, one request that never answers would block every later one.
+    response = await fetch(`/api/${path}`, {
+      method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (error) {
+    throw Object.assign(error, { offline: true });
+  }
+  if (!response.ok) {
+    throw Object.assign(new Error(`${path}: ${response.status}`), { status: response.status, offline: response.status >= 500 });
+  }
+  if (document.body.classList.contains("offline")) {
+    document.body.classList.remove("offline");
+    hideToast();
+  }
   return response.json();
 }
 
 function failed(error) {
   console.error(error);
-  toast("The demo server didn’t respond. Check that it’s still running, then reload.");
+  if (error.status === 404) {
+    toast("The server no longer has this session.", { action: "Start again", run: startOver, sticky: true });
+  } else if (error.offline) {
+    document.body.classList.add("offline");
+    toast("Can’t reach the demo server.", { action: "Try again", run: retry, sticky: true });
+  } else {
+    toast("That didn’t work. Try again.");
+  }
+}
+
+function retry() {
+  if (!started) return location.reload();
+  flush();
+  load();
 }
 
 function send(video, type) {
-  const body = { event_id: crypto.randomUUID(), video_id: video.video_id, type };
-  sending = sending.then(() => api("events", { method: "POST", body })).catch(failed);
+  unsent.push({ event_id: crypto.randomUUID(), video_id: video.video_id, type });
+  return flush();
+}
+
+// Feedback waits in order until the server has it, so a dropped connection loses none.
+// Each event keeps its ID, which makes sending it twice harmless.
+function flush() {
+  sending = sending.then(async () => {
+    while (unsent.length) {
+      try {
+        await api("events", { method: "POST", body: unsent[0] });
+      } catch (error) {
+        if (error.offline || error.status === 404) throw error;
+        console.error(error);   // The server refused this one, so sending it again cannot help.
+      }
+      unsent.shift();
+    }
+  }).catch(failed);
+  return sending;
 }
 
 async function newSession() {
   session = null;
   profile = await api("sessions", { method: "POST" });
   session = profile.session;
-  localStorage.setItem("recsys-session", session);
+  remember(session);
 }
 
 // ---------- Feed ----------
 // Loads run one at a time, after pending feedback is saved, so a page always reflects it.
+// `keep` is how many upcoming cards survive: all of them, the next one, or none.
 function load(keep = Infinity) {
   loading = loading.then(async () => {
-    await Promise.all([saving, sending]);
+    const wanted = owed = Math.min(keep, owed);
+    await Promise.all([saving, flush()]);
+    if (wanted === Infinity && ended) return;
     const cards = [...feed.children];
     const position = cards.indexOf(active);
-    // An end card is always stale here, because the new page decides whether the feed ends.
-    const stale = keep === Infinity ? [] : cards.filter(
-      (card, index) => index > position + keep || (index > position && !card.video));
-    if (!stale.length && keep === Infinity && ended) return;
+    // The end card is always replaced, because the new page decides whether the feed ends.
+    const stale = cards.filter((card, index) => !card.video || index > position + wanted);
     const waiting = cards.slice(Math.max(position, 0)).filter((card) => card.video && !stale.includes(card));
     const query = new URLSearchParams({ limit: PAGE });
     waiting.forEach((card) => query.append("exclude", card.video.video_id));
-    const page = await api(`feed?${query}`);
-    // The viewer may have scrolled while the request ran. Never remove what they can see.
+    feed.setAttribute("aria-busy", "true");
+    const page = await api(`feed?${query}`).finally(() => feed.removeAttribute("aria-busy"));
+    owed = Infinity;
+    // The viewer may have scrolled while the request ran. Never remove a video they can see.
     const reached = [...feed.children].indexOf(active);
-    stale.filter((card) => [...feed.children].indexOf(card) > reached).forEach((card) => card.remove());
+    for (const card of stale) if (card.video && [...feed.children].indexOf(card) > reached) card.remove();
     const present = new Set([...feed.children].slice(Math.max(reached, 0)).map((card) => card.video?.video_id));
     lastPage = page.items;
     feed.append(...page.items.filter((item) => !present.has(item.video_id)).map(renderCard));
     ended = page.shortfall > 0;
     if (ended) feed.append(renderEnd());
+    // The old end card goes last, so the next card slides into its place.
+    for (const card of stale) {
+      if (card.video) continue;
+      if (card === active) active = null;
+      card.remove();
+    }
   }).catch(failed);
   return loading;
 }
 
+let serial = 0;
 function renderCard(video) {
   const card = $("#card").content.firstElementChild.cloneNode(true);
-  card.video = video;
-  card.elapsed = 0;
+  Object.assign(card, { video, elapsed: 0 });
   card.dataset.source = video.source;
-  card.style.setProperty("--hue", hue(video.topics[0]?.id ?? "none"));
+  paint(card, video.topics[0]?.id);
   const topic = video.topics.at(-1)?.label ?? "KuaiRand";
   for (let row = 0; row < 7; row++) {
-    const line = document.createElement("span");
-    line.textContent = `${topic} `.repeat(12);
+    const line = make("span", { textContent: `${topic} `.repeat(12) });
     line.style.animationDelay = `${-row * 5}s`;
     $(".drift", card).append(line);
   }
-  const title = titleOf(video) || topic;
-  $(".title", card).textContent = title;
-  card.style.setProperty("--size", title.length <= 8 ? "15cqw" : title.length <= 18 ? "11cqw" : "8.500cqw");
+
+  const { text, complete } = titleOf(video);
+  const title = $(".title", card);
+  title.id = `title-${++serial}`;
+  title.textContent = text || topic;
+  const size = graphemes(title.textContent).length;
+  card.style.setProperty("--size", size <= 8 ? "16cqw" : size <= 18 ? "11.8cqw" : "9.1cqw");
+  card.setAttribute("aria-labelledby", title.id);
+  for (const button of card.querySelectorAll(".rail button")) button.setAttribute("aria-describedby", title.id);
+
   $(".reason", card).textContent = video.reason;
-  $(".creator", card).textContent = `Creator ${video.creator_id}`;
-  for (const part of video.caption.split(/(#[^\s#@]+)/)) {
-    const node = document.createElement(part.startsWith("#") ? "b" : "span");
-    node.textContent = part;
-    $(".caption", card).append(node);
+  $(".reason", card).setAttribute("aria-label", `${video.reason}. Why this video?`);
+  $(".avatar", card).style.setProperty("--face", video.creator_id * 47 % 360);
+  $(".creator span", card).textContent = `Creator ${video.creator_id}`;
+  $(".creator small", card).textContent = video.training_long_views
+    ? `${compact.format(video.training_long_views)} long views` : "";
+  // A caption that already fills the poster is not printed twice. Only its tags and mentions are.
+  const words = complete ? video.caption.match(/[#@][^\s#@]+/g)?.join(" ") ?? "" : video.caption;
+  const caption = $(".caption", card);
+  for (const part of words.split(/(#[^\s#@]+)/)) {
+    caption.append(make(part.startsWith("#") ? "b" : "span", { textContent: part }));
   }
-  $(".caption", card).hidden = !video.caption;
+  caption.hidden = !words;
+  for (const node of [title, caption]) if (HAN.test(node.textContent)) node.lang = "zh-Hans";
   $(".tags", card).textContent = video.topics.map((entry) => entry.label).join(" / ");
+  $(".tags", card).hidden = !video.topics.length;
   $(".mark", card).style.left = `${100 * video.long_view_ms / length(video)}%`;
   $(".mark", card).hidden = video.long_view_ms >= length(video);
+
   $(".poster", card).addEventListener("click", togglePause);
+  $(".pause", card).addEventListener("click", togglePause);
   $(".like", card).addEventListener("click", () => like(card));
+  $(".like", card).addEventListener("animationend", () => $(".like", card).classList.remove("pop"));
   $(".skip", card).addEventListener("click", () => notForMe(card));
   $(".info", card).addEventListener("click", () => explain(video));
-  $(".like", card).setAttribute("aria-label", `Like: ${title}`);
+  $(".reason", card).addEventListener("click", () => explain(video));
+  $(".more", card).addEventListener("click", () => {
+    const open = $(".meta", card).classList.toggle("open");
+    $(".more", card).textContent = open ? "less" : "more";
+    $(".more", card).setAttribute("aria-expanded", open);
+  });
   tick(card);
   watcher.observe(card);
   return card;
 }
 
 function renderEnd() {
-  const card = document.createElement("article");
-  card.className = "card";
-  const box = document.createElement("div");
-  box.className = "end";
-  const heading = document.createElement("h2");
-  heading.textContent = "You’ve seen every video in the catalog";
-  const again = document.createElement("button");
-  again.type = "button";
-  again.className = "primary";
-  again.textContent = "Start as a new viewer";
+  const card = make("article", { className: "card note", inert: true });
+  const frame = make("div", { className: "frame" });
+  const box = make("div", { className: "end" });
+  const heading = make("h2", { id: `title-${++serial}`, textContent: "You’ve seen every video in the catalog" });
+  const again = make("button", { type: "button", className: "primary", textContent: "Start as a new viewer" });
+  const change = make("button", { type: "button", className: "quiet", textContent: "Change interests" });
   again.addEventListener("click", startOver);
-  box.append(heading, again);
-  card.append(box);
+  change.addEventListener("click", () => openEditor($("#interests")));
+  box.append(heading, make("p", { textContent: "A new viewer starts again from the most popular videos." }), again, change);
+  frame.append(make("div", { className: "poster" }), box);
+  card.append(frame);
+  card.setAttribute("aria-labelledby", heading.id);
   watcher.observe(card);
   return card;
 }
 
-// The poster line is the video's cover text, or its caption without tags and mentions.
+// The poster line is the cover text, or the caption without tags and mentions, or its first tags.
 function titleOf(video) {
-  const plain = video.cover_text || video.caption.replace(/[#@][^\s#@]*/g, " ").replace(/\s+/g, " ").trim()
-    || video.caption.match(/#[^\s#@]+/g)?.slice(0, 2).join(" ") || "";
-  return plain.length > 34 ? `${plain.slice(0, 33)}…` : plain;
+  const plain = video.caption.replace(/[#@][^\s#@]*/g, " ").replace(/\s+/g, " ").trim();
+  const tags = video.caption.match(/#[^\s#@]+/g)?.slice(0, 2).join(" ") ?? "";
+  // A cover text with no letter is an episode number or stray symbols, not a title.
+  const cover = /\p{L}/u.test(video.cover_text) ? video.cover_text : "";
+  const text = [cover, plain, tags].find((entry) => /[\p{L}\p{N}]/u.test(entry)) ?? "";
+  const parts = graphemes(text);
+  const cut = parts.length > 34;
+  return { text: cut ? `${parts.slice(0, 33).join("")}…` : text, complete: text === plain && !cut };
 }
 
-// Hues skip 55 to 125, which turns to brown and olive at poster brightness.
-const HUES = {
-  "film-tv": 262, anime: 325, gaming: 290, food: 32, sports: 148, comedy: 5, music: 305, "short-drama": 340,
-  dance: 350, celebrity: 275, arts: 170, pets: 22, beauty: 335, portraits: 315, "daily-life": 220,
-  "local-news": 240, relationships: 355, fashion: 298, cars: 250, travel: 200,
-};
-function hue(topic) {
-  let hash = 7;
-  for (const letter of topic) hash = (hash * 31 + letter.codePointAt(0)) % 9973;
-  return HUES[topic] ?? 130 + hash % 250;
+// Twelve hues at three lightness steps give each broad topic its own poster colour. Hues 55 to
+// 125 are left out because they turn brown and olive at this brightness. Each chroma stays
+// just inside what a normal screen can show for that hue and step (0.16 at most), so no colour
+// is clipped. White text keeps at least 5.1:1 contrast on the flat colour and 3.5:1 where the
+// large title crosses a background letter, measured from screenshots.
+const HUES = [10, 35, 135, 158, 182, 205, 230, 255, 277, 300, 322, 345];
+const LIGHT = [0.33, 0.43, 0.52];
+const TURN = 9;   // Degrees a dark topic's hue turns one way and a light topic's the other.
+const CHROMA = [
+  [0.125, 0.126, 0.079, 0.087, 0.059, 0.053, 0.057, 0.08, 0.16, 0.16, 0.154, 0.137],
+  [0.16, 0.142, 0.118, 0.094, 0.072, 0.069, 0.08, 0.133, 0.16, 0.16, 0.16, 0.16],
+  [0.16, 0.142, 0.158, 0.1, 0.084, 0.085, 0.11, 0.16, 0.16, 0.16, 0.16, 0.16],
+];
+// One row per hue: its dark, middle and light topic. The twelve most common topics take the
+// middle step, so the cards that most often sit next to each other differ in hue.
+const FAMILIES = [
+  ["relationships", "comedy", "culture"], ["pets", "food", "fitness"], ["books", "sports", "military"],
+  ["home", "arts", "rural"], ["travel", "music", "finance"], ["daily-life", "portraits", "health"],
+  ["cars", "celebrity", "tech"], ["local-news", "film-tv", "education"], ["science-law", "dance", "astrology"],
+  ["photography", "gaming", "oddities"], ["fashion", "anime", "politics"], ["beauty", "short-drama", "parenting"],
+];
+function paint(card, topic) {
+  const hue = FAMILIES.findIndex((family) => family.includes(topic));
+  if (hue < 0) return;   // No topic: the neutral colour from the stylesheet.
+  const step = FAMILIES[hue].indexOf(topic);
+  card.style.setProperty("--hue", HUES[hue] + (step - 1) * TURN);
+  card.style.setProperty("--light", LIGHT[step]);
+  card.style.setProperty("--chroma", CHROMA[step][hue]);
 }
 
 const watcher = new IntersectionObserver((entries) => {
   for (const entry of entries) if (entry.isIntersecting) activate(entry.target);
 }, { root: feed, threshold: 0.6 });
 
+// Only the card on screen can be reached by Tab or a screen reader. The others are inert.
 function activate(card) {
   if (card === active) return;
-  active?.classList.remove("playing", "is-paused");
+  if (active) {
+    if (active.contains(document.activeElement)) feed.focus({ preventScroll: true });
+    if (active.video) setPaused(active, false);
+    active.classList.remove("current");
+    active.inert = true;
+  }
   active = card;
+  card.inert = false;
+  card.classList.add("current");
+  $("#previous").style.visibility = card.previousElementSibling ? "" : "hidden";
   if (!card.video) return;
-  card.classList.add("playing");
+  card.second = -1;
   if (!card.shown) {
     card.shown = true;
     send(card.video, "shown");
   }
+  const caption = $(".caption", card);
+  $(".more", card).hidden = !$(".meta", card).classList.contains("open") && caption.scrollHeight <= caption.clientHeight + 1;
   const cards = [...feed.children];
   if (cards.length - cards.indexOf(card) <= 3) load();
 }
 
 function move(step) {
   const target = step > 0 ? active?.nextElementSibling : active?.previousElementSibling;
-  target?.scrollIntoView({ behavior: calm.matches ? "instant" : "smooth" });
+  if (target) return target.scrollIntoView({ behavior: calm.matches ? "instant" : "smooth" });
+  // Nothing is waiting below, so a slow or failed load is tried again.
+  if (step > 0 && active && !ended) {
+    toast("Loading more videos…");
+    load();
+  }
 }
 
 // ---------- Simulated playback ----------
 const length = (video) => video.duration_ms ?? UNKNOWN_LENGTH;
 const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
+// The clock and bar are written once per video second, four times a real second, and the
+// stylesheet glides the bar to where it will be by the next write. Writing on every frame
+// kept the browser busy even when nothing else was happening.
 function tick(card) {
+  const second = Math.floor(card.elapsed / 1000);
+  if (card.second === second) return;
+  card.second = second;
   const total = length(card.video);
-  $(".fill", card).style.transform = `scaleX(${card.elapsed / total})`;
-  const label = `${clock(card.elapsed)} / ${card.video.duration_ms ? clock(total) : "unknown length"}, simulated at ${SPEED}×`;
-  if ($(".clock", card).textContent !== label) $(".clock", card).textContent = label;
+  $(".clock", card).textContent = `${clock(card.elapsed)} / ${card.video.duration_ms ? clock(total) : "–:––"}`;
+  const gliding = card === active && !card.classList.contains("is-paused") && !calm.matches;
+  $(".fill", card).style.transform = `scaleX(${Math.min(1, (card.elapsed + (gliding ? 1000 : 0)) / total)})`;
 }
 
 let previous = performance.now();
@@ -182,25 +323,29 @@ function frame(now) {
   const delta = Math.min(now - previous, 100);
   previous = now;
   if (active?.video && !active.classList.contains("is-paused") && !$("dialog[open]") && !document.hidden) {
-    const { video } = active;
-    active.elapsed += delta * SPEED;
-    if (!active.counted && active.elapsed >= video.long_view_ms) {
-      active.counted = true;
-      active.classList.add("is-counted");
-      $(".counted", active).textContent = "Counted as a long view";
-      send(video, "long_view");
+    const card = active;
+    card.elapsed += delta * SPEED;
+    if (!card.counted && card.elapsed >= card.video.long_view_ms) {
+      card.counted = true;
+      card.classList.add("is-counted", "just-counted");
+      setTimeout(() => card.classList.remove("just-counted"), 600);
+      $(".counted", card).textContent = "Counted as a long view";
+      send(card.video, "long_view");
       load(1);
     }
-    active.elapsed %= length(video);
-    tick(active);
+    card.elapsed %= length(card.video);
+    tick(card);
   }
   requestAnimationFrame(frame);
 }
 
+function setPaused(card, paused) {
+  card.classList.toggle("is-paused", paused);
+  $(".pause", card).setAttribute("aria-pressed", paused);
+}
+
 function togglePause() {
-  if (!active?.video) return;
-  const paused = active.classList.toggle("is-paused");
-  active.classList.toggle("playing", !paused);
+  if (active?.video) setPaused(active, !active.classList.contains("is-paused"));
 }
 
 // ---------- Feedback ----------
@@ -208,49 +353,97 @@ function like(card) {
   const button = $(".like", card);
   const on = button.getAttribute("aria-pressed") !== "true";
   button.setAttribute("aria-pressed", on);
+  button.classList.toggle("pop", on);
   $("span", button).textContent = on ? "Liked" : "Like";
   send(card.video, on ? "like" : "unlike");
   load(1);
 }
 
-async function notForMe(card) {
-  $(".skip", card).disabled = true;
+function notForMe(card) {
+  const button = $(".skip", card);
+  if (button.getAttribute("aria-disabled") === "true") return;
+  button.setAttribute("aria-disabled", "true");
   send(card.video, "not_interested");
   const topic = card.video.topics.at(-1)?.label;
-  toast(topic ? `You’ll see less ${topic}` : "Got it");
-  await load(0);
-  if (active === card) move(1);
+  toast(topic ? `Got it. You’ll see less ${topic}.` : "Got it. You won’t see this video again.");
+  feed.focus({ preventScroll: true });
+  // Move on at once. The cards ahead are replaced behind the scroll.
+  const waiting = Boolean(card.nextElementSibling);
+  if (waiting) move(1);
+  load(0).then(() => { if (!waiting && active === card) move(1); });
 }
 
 function explain(video) {
-  const lines = {
-    interest: "You asked for more of this topic. Within a topic, videos are ordered by how many long views they had in the training log.",
-    history: "You liked or watched enough of videos on this topic in this session.",
-    popularity: "It’s one of the most long-viewed videos you haven’t seen yet. This is what a viewer with no interests or history gets.",
+  const topic = video.topic?.label;
+  const mix = {};
+  for (const item of lastPage) mix[item.source] = (mix[item.source] ?? 0) + 1;
+  const personal = profile.interests.length || mix.interest || mix.history;
+  const sentence = {
+    interest: `You picked ${topic}. Of its videos you haven’t seen, this is one of the most watched.`,
+    history: `You liked or kept watching ${topic} videos in this session, so the feed is trying more.`,
+    popularity: personal
+      ? "One of the most-watched videos you haven’t seen. It isn’t based on your interests or activity. A few popular videos are mixed into every page."
+      : "You haven’t picked interests yet, so the feed starts with what most past viewers watched.",
+  }[video.source];
+
+  const action = (label, run) => {
+    const button = make("button", { type: "button", className: "secondary", textContent: label });
+    button.addEventListener("click", () => { $("#why").close(); run(); });
+    return button;
   };
-  const mix = Object.groupBy(lastPage, (item) => item.source);
-  const rows = [
-    ["Reason", video.reason],
-    ["Long views in training", video.training_long_views.toLocaleString()],
-    ["Counts as a long view", `after ${Math.round(video.long_view_ms / 1000)} s of the video`],
-    ["Latest page", ["interest", "history", "popularity"].filter((key) => mix[key])
-      .map((key) => `${mix[key].length} from ${key === "interest" ? "interests" : key}`).join(", ") || "No more videos"],
-  ];
-  const list = document.createElement("dl");
-  for (const [term, detail] of rows) {
-    list.append(Object.assign(document.createElement("dt"), { textContent: term }),
-      Object.assign(document.createElement("dd"), { textContent: detail }));
+  const edit = () => openEditor($("#interests"));
+  const actions = make("div", { className: "why-actions" });
+  if (video.source === "interest") {
+    actions.append(action(`Show less ${topic}`, () => setInterest(video.topic, "less")), action("Edit interests", edit));
+  } else if (video.source === "history") {
+    actions.append(action(`More ${topic}`, () => setInterest(video.topic, "more")),
+      action(`Less ${topic}`, () => setInterest(video.topic, "less")));
+  } else {
+    actions.append(action(profile.interests.length ? "Edit interests" : "Pick interests", edit));
   }
-  $("#why-body").replaceChildren(Object.assign(document.createElement("p"), { textContent: lines[video.source] }), list);
+
+  const names = { interest: "from your interests", history: "from your activity", popularity: "popular" };
+  const facts = [
+    `Long views by past viewers: ${video.training_long_views.toLocaleString()}`,
+    "A long view means watching 18 seconds, or the whole video if it is shorter.",
+    `The last ${lastPage.length} videos loaded: ${Object.keys(names).filter((key) => mix[key])
+      .map((key) => `${mix[key]} ${names[key]}`).join(", ") || "none"}`,
+    "The dataset has no footage, so the clock is simulated and runs at 4× speed.",
+  ];
+  const list = make("ul");
+  list.append(...facts.map((fact) => make("li", { textContent: fact })));
+  const details = make("details");
+  details.append(make("summary", { textContent: "How this feed works" }), list);
+  $("#why-body").replaceChildren(
+    make("p", { className: "why-label", textContent: video.reason }), make("p", { textContent: sentence }), actions, details);
   $("#why").showModal();
 }
 
+async function setInterest(topic, direction) {
+  await saveInterests((saved) => [...saved.filter((entry) => entry.id !== topic.id), { id: topic.id, direction }]);
+  ended = false;
+  await load(0);
+  toast(`You’ll see ${direction} ${topic.label}.`);
+}
+
 // ---------- Interests ----------
-function chip(topic) {
-  const button = Object.assign(document.createElement("button"), { type: "button", className: "chip" });
-  button.append(topic.label, Object.assign(document.createElement("small"), { textContent: `${topic.videos} videos` }));
+const chosen = (id) => profile.interests.some((entry) => entry.id === id);
+
+// Every chip is a toggle. `found` marks a chip in the search results.
+function chip(topic, found = false) {
+  const button = make("button", { type: "button", className: "chip" });
+  // The count reads "1,202 videos" to a screen reader and shows as a bare number.
+  const count = make("small", { textContent: topic.videos.toLocaleString() });
+  count.append(make("span", { className: "sr", textContent: " videos" }));
+  button.append(topic.label, " ", count);
+  button.dataset.topic = topic.id;
+  button.setAttribute("aria-pressed", chosen(topic.id));
   button.addEventListener("click", async () => {
-    await saveInterests((saved) => [...saved.filter((entry) => entry.id !== topic.id), { id: topic.id, direction: "more" }]);
+    const add = !chosen(topic.id);
+    offer(topic);
+    await saveInterests((saved) => [
+      ...saved.filter((entry) => entry.id !== topic.id), ...(add ? [{ id: topic.id, direction: "more" }] : [])]);
+    if (!found) return;
     $("#phrase").value = "";
     $("#matches").replaceChildren();
     $("#phrase").focus();
@@ -258,11 +451,17 @@ function chip(topic) {
   return button;
 }
 
+// A topic found by typing joins the popular ones, so every choice stays visible as a pressed chip.
+function offer(topic) {
+  if (!$(`#ideas [data-topic="${CSS.escape(topic.id)}"]`)) $("#ideas").append(chip(topic));
+}
+
 // Saves run in order, each starting from the last saved list, so quick edits all count.
 function saveInterests(change) {
   edited = true;
   saving = saving.then(async () => {
     const interests = change(profile.interests).map(({ id, direction }) => ({ id, direction }));
+    if (interests.length > MAX_INTERESTS) return toast(`You can keep up to ${MAX_INTERESTS} interests.`);
     profile = await api("interests", { method: "PUT", body: { interests } });
     renderInterests();
   }).catch(failed);
@@ -271,38 +470,60 @@ function saveInterests(change) {
 
 function renderInterests() {
   const { interests } = profile;
+  const held = $("#chosen").contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  interests.forEach(offer);
+  for (const button of document.querySelectorAll(".chip")) button.setAttribute("aria-pressed", chosen(button.dataset.topic));
+
+  const control = (key, properties) => {
+    const button = make("button", { type: "button", ...properties });
+    button.dataset.key = key;
+    return button;
+  };
   const rows = interests.map((interest) => {
-    const row = document.createElement("li");
-    const choice = Object.assign(document.createElement("div"), { className: "choice" });
+    const choice = make("div", { className: "choice" });
     choice.setAttribute("role", "group");
     choice.setAttribute("aria-label", `How much ${interest.label}`);
     for (const direction of ["more", "less"]) {
-      const button = Object.assign(document.createElement("button"), { type: "button", textContent: direction === "more" ? "More" : "Less" });
+      const button = control(`${direction}:${interest.id}`, { textContent: direction === "more" ? "More" : "Less" });
       button.setAttribute("aria-pressed", interest.direction === direction);
       button.addEventListener("click", () => saveInterests(
         (saved) => saved.map((entry) => entry.id === interest.id ? { ...entry, direction } : entry)));
       choice.append(button);
     }
-    const remove = Object.assign(document.createElement("button"), { type: "button", className: "remove", textContent: "×" });
+    const remove = control(`remove:${interest.id}`, { className: "remove", textContent: "×" });
     remove.setAttribute("aria-label", `Remove ${interest.label}`);
     remove.addEventListener("click", () => saveInterests((saved) => saved.filter((entry) => entry.id !== interest.id)));
-    row.append(Object.assign(document.createElement("strong"), { textContent: interest.label }), choice, remove);
+    const row = make("li");
+    row.append(make("strong", { textContent: interest.label }), choice, remove);
     return row;
   });
   if (interests.length > 1) {
-    const clear = Object.assign(document.createElement("button"), { type: "button", className: "clear", textContent: "Clear all" });
-    clear.addEventListener("click", () => saveInterests(() => []));
-    rows.push(clear);
+    const clear = control("clear", { className: "clear", textContent: "Clear all" });
+    clear.addEventListener("click", async () => {
+      await saveInterests(() => []);
+      if (!profile.interests.length) {
+        toast("Interests cleared.", { action: "Undo", run: () => saveInterests(() => interests) });
+      }
+    });
+    const row = make("li", { className: "last" });
+    row.append(clear);
+    rows.push(row);
   }
   $("#chosen").replaceChildren(...rows);
+  $("#chosen-hint").textContent = interests.length
+    ? "More adds a topic to your feed. Less shows it rarely."
+    : "No interests yet, so your feed shows what’s popular.";
+  // Rebuilding the list drops keyboard focus, so it goes back to the same control.
+  if (held) ($(`#chosen [data-key="${CSS.escape(held)}"]`) ?? $("dialog[open] h2"))?.focus();
+
   $("#active-interests").replaceChildren(...interests.map((interest) => {
-    const item = document.createElement("li");
-    item.append(Object.assign(document.createElement("span"), { textContent: interest.direction === "more" ? "More " : "Less " }), interest.label);
+    const item = make("li");
+    item.append(make("span", { textContent: interest.direction === "more" ? "More " : "Less " }), interest.label);
     return item;
   }));
   $("#interest-count").textContent = interests.length;
   $("#interest-count").hidden = !interests.length;
-  $("#welcome .primary").textContent = interests.length ? "Show my feed" : "Continue without interests";
+  $("#welcome .primary").textContent = interests.length ? `Show my feed (${interests.length})` : "Start with popular videos";
 }
 
 let typing;
@@ -310,71 +531,99 @@ $("#phrase").addEventListener("input", () => {
   clearTimeout(typing);
   typing = setTimeout(async () => {
     const text = $("#phrase").value.trim();
-    if (text.length < 2 && !/[\u3400-\u9fff]/.test(text)) return $("#matches").replaceChildren();
+    if (text.length < 2 && !HAN.test(text)) return $("#matches").replaceChildren();
     try {
       const { suggestions } = await api("topics/resolve", { method: "POST", body: { text } });
       if (text !== $("#phrase").value.trim()) return;
-      const box = document.createElement("div");
-      box.className = "chips";
-      box.append(...suggestions.map(chip));
-      $("#matches").replaceChildren(suggestions.length ? box : Object.assign(document.createElement("p"), {
+      const box = make("div", { className: "chips" });
+      box.append(...suggestions.map((topic) => chip(topic, true)));
+      $("#matches").replaceChildren(suggestions.length ? box : make("p", {
         textContent: `Nothing in this catalog matches “${text}”. Try a broader word, or pick a topic below.`,
       }));
     } catch (error) { failed(error); }
   }, 180);
 });
 $("#phrase").addEventListener("keydown", (event) => {
-  if (event.key === "Enter") $("#matches .chip")?.click();
+  if (event.key === "Enter") $('#matches .chip[aria-pressed="false"]')?.click();
+  // The first Escape empties the box. The dialog closes on the next one.
+  if (event.key === "Escape" && $("#phrase").value) {
+    event.preventDefault();
+    $("#phrase").value = "";
+    $("#matches").replaceChildren();
+  }
 });
 
 function openEditor(dialog) {
-  edited = false;
   editor.hidden = false;
   $("#phrase").value = "";
   $("#matches").replaceChildren();
   $(".slot", dialog).append(editor);
   dialog.showModal();
-  // Keep the on-screen keyboard closed until a phone viewer asks for it.
-  if (matchMedia("(pointer: coarse)").matches) $("h1, h2", dialog).focus();
+  edited = false;
+  // A keyboard can type at once. A phone keeps its on-screen keyboard closed until asked.
+  (touch.matches ? $("h2", dialog) : $("#phrase")).focus();
 }
 
 $("#interests").addEventListener("close", async () => {
   if (!edited) return;
   ended = false;
   await load(0);
-  toast("Feed updated");
+  const named = profile.interests.slice(0, 3).map((entry) => `${entry.direction} ${entry.label}`).join(", ");
+  toast(named ? `Feed updated: ${named}${profile.interests.length > 3 ? " and others" : ""}.` : "Feed updated: popular videos.");
   move(1);
 });
 $("#welcome").addEventListener("close", () => { load(); feed.focus(); });
 $("#open-interests").addEventListener("click", () => openEditor($("#interests")));
-$("#new-viewer").addEventListener("click", startOver);
+$("#new-viewer").addEventListener("click", () => toast(
+  "Start over as a new viewer, with no interests or activity?", { action: "Start over", run: startOver }));
 $("#next").addEventListener("click", () => move(1));
 $("#previous").addEventListener("click", () => move(-1));
-for (const button of document.querySelectorAll("[data-close]")) {
-  button.addEventListener("click", () => button.closest("dialog").close());
+for (const dialog of document.querySelectorAll("dialog")) {
+  $("[data-close]", dialog).addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => document.body.append(toastBox));
 }
 
 function startOver() {
-  localStorage.removeItem("recsys-session");
+  remember(null);
   location.reload();
 }
 
+// A message shown while a dialog is open goes inside it. Outside, the dialog would cover it.
 let hiding;
-function toast(message) {
-  $("#toast").textContent = message;
-  $("#toast").classList.add("show");
+function toast(message, { action, run, sticky = false } = {}) {
+  const host = $("dialog[open]") ?? document.body;
+  if (toastBox.parentNode !== host) host.append(toastBox);
+  $("span", toastBox).textContent = message;
+  const button = $("button", toastBox);
+  button.hidden = !action;
+  button.textContent = action ?? "";
+  button.onclick = () => { hideToast(); run(); };
+  toastBox.classList.add("show");
   clearTimeout(hiding);
-  hiding = setTimeout(() => $("#toast").classList.remove("show"), 3200);
+  if (!sticky) hiding = setTimeout(hideToast, action ? 7000 : 3200);
+}
+
+function hideToast() {
+  toastBox.classList.remove("show");
+  clearTimeout(hiding);
+  // The words go after the fade, so a screen reader cannot find a stale message.
+  hiding = setTimeout(() => {
+    $("span", toastBox).textContent = "";
+    $("button", toastBox).hidden = true;
+  }, 300);
 }
 
 document.addEventListener("keydown", (event) => {
   if ($("dialog[open]") || event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.key === " " && event.target.closest("button")) return;
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  if (key === " " && event.target.closest("button")) return;
+  // Letters act only from inside the feed, so stray or dictated letters elsewhere do nothing.
+  if ("jkl".includes(key) && !event.target.closest("#feed")) return;
   const actions = {
     ArrowDown: () => move(1), j: () => move(1), ArrowUp: () => move(-1), k: () => move(-1),
     " ": togglePause, l: () => active?.video && like(active),
   };
-  const action = actions[event.key.length === 1 ? event.key.toLowerCase() : event.key];
+  const action = actions[key];
   if (!action) return;
   event.preventDefault();
   if (!event.repeat) action();
@@ -390,10 +639,11 @@ async function start() {
     returning = false;
   }
   if (!returning) await newSession();
-  $("#ideas").append(...(await api("topics")).map(chip));
+  (await api("topics")).forEach(offer);
   renderInterests();
+  started = true;
   if (returning) load();
   else openEditor($("#welcome"));
   requestAnimationFrame(frame);
 }
-start().catch(failed);
+start().catch(failed).finally(() => document.body.classList.remove("starting"));

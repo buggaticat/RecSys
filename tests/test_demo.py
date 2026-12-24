@@ -61,6 +61,7 @@ class RecommendTest(unittest.TestCase):
         page = recommend(CATALOG, {}, [(1, "like")], [1], 3)
         self.assertEqual([(i["video"].video_id, i["source"]) for i in page],
                          [(2, "popularity"), (6, "history"), (3, "popularity")])
+        self.assertEqual(page[1]["reason"], "Because you liked or watched Dogs")
         self.assertEqual(self.ids(history=[(1, "not_interested")], exclude=[1])[:5], [2, 3, 4, 5, 7])
 
 
@@ -182,6 +183,8 @@ class ApiTest(unittest.TestCase):
 
         self.assertEqual(save(("basketball", "more")).json()["revision"], 1)
         self.assertEqual(self.feed(limit=3), [5, 7, 1])
+        cards = self.client.get("/api/feed", params={"limit": 3}).json()["items"]
+        self.assertEqual([card["topic"] for card in cards], [{"id": "basketball", "label": "Basketball"}] * 2 + [None])
         save(("pets", "less"))
         self.assertEqual(self.feed(limit=3), [2, 3, 4])
         self.assertEqual(save().json()["interests"], [])
@@ -189,7 +192,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(save(("nope", "more")).status_code, 422)
 
     def test_page_and_boundaries(self) -> None:
-        self.assertIn("RecSys", self.client.get("/").text)
+        self.assertIn("RecSys: Your feed", self.client.get("/").text)
         short = self.client.get("/api/feed", params={"limit": 30}).json()
         self.assertEqual(short["shortfall"], 21)
         self.assertEqual(self.client.get("/api/feed", headers={"X-Session": "missing"}).status_code, 404)
