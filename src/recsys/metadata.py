@@ -36,6 +36,7 @@ def fetch_metadata(catalog_path: Path, output_dir: Path,
     The release covers 32 million videos in 6.9 GB. Pure uses the lowest IDs, so
     reading stops early. The published whole-file checksums are therefore not
     checked; durations are compared with the catalog to confirm the ID mapping.
+    Captions that an unquoted comma split are rejoined and counted.
     """
     if output_dir.exists():
         raise FileExistsError(f"Output directory already exists: {output_dir}")
@@ -44,6 +45,7 @@ def fetch_metadata(catalog_path: Path, output_dir: Path,
         captions = _read_prefix(stream, CAPTION_COLUMNS, durations.keys(), "captions")
     with opener(SOURCES["categories"]) as stream:
         categories = _read_prefix(stream, CATEGORY_COLUMNS, durations.keys(), "categories")
+    rejoined, truncated = _rejoin_split_captions(captions, durations)
 
     compared = mismatched = 0
     for video_id, expected in durations.items():
@@ -83,6 +85,8 @@ def fetch_metadata(catalog_path: Path, output_dir: Path,
             "missing_category_rows": len(durations.keys() - categories.keys()),
             "empty_captions": sum(not row[1] for row in rows),
             "without_category": sum(not row[4] for row in rows),
+            "comma_split_captions_rejoined": rejoined,
+            "rejoined_captions_possibly_truncated": truncated,
             "durations_compared": compared, "duration_mismatches": mismatched,
         }
         (pending / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -139,9 +143,47 @@ def _read_prefix(stream: Iterable[str], required: set[str], wanted: Iterable[int
     return found
 
 
+def _rejoin_split_captions(captions: dict[int, dict[str, str]],
+                           durations: dict[int, float | None]) -> tuple[int, int]:
+    """Repair caption rows that an unquoted comma split. Return (repaired, possibly cut short).
+
+    The release holds ID, caption, cover text, duration, but it was written
+    without quoting from a source ordered ID, caption, duration, cover text.
+    A comma inside a caption therefore leaves the caption's second part in the
+    duration column and the real duration in the cover-text column. A second
+    comma leaves a third part in the cover-text column instead. Such a row has
+    lost its real cover text, and anything after a third comma.
+    """
+    repaired = truncated = 0
+    for video_id, row in captions.items():
+        second, third = row["duration"], row["show_cover_text"]
+        if not second.strip() or _parses_as_number(second):
+            continue
+        value, expected = _number(third), durations[video_id]
+        if value is not None and (expected is None or abs(value - expected) < 1):
+            parts, duration = [second], third
+        elif _known(third):
+            parts, duration = [second, third], ""
+            truncated += 1
+        else:
+            parts, duration = [second], ""
+        row["caption"] = ",".join([row["caption"], *parts])
+        row["show_cover_text"], row["duration"] = "", duration
+        repaired += 1
+    return repaired, truncated
+
+
 def _known(value: str) -> str:
     value = " ".join(value.split())
     return "" if value == "UNKNOWN" else value
+
+
+def _parses_as_number(value: str) -> bool:
+    try:
+        float(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _number(value: str) -> float | None:

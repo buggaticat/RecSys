@@ -60,7 +60,7 @@ A local, TikTok-style vertical feed. A new viewer can type interests or skip, th
 
 Open the printed address. The first three commands are one-time setup, and only the last is needed to start the demo again.
 
-- **Captions and categories** come from the [KuaiRand supplement](https://zenodo.org/records/18159199) (CC BY 4.0). `fetch-metadata` reads only the start of its two ID-sorted files instead of all 6.9 GB, so it cannot check the published whole-file checksums. It compares video durations with the catalog to confirm the IDs instead.
+- **Captions and categories** come from the [KuaiRand supplement](https://zenodo.org/records/18159199) (CC BY 4.0). `fetch-metadata` reads only the start of its two ID-sorted files instead of all 6.9 GB, so it cannot check the published whole-file checksums. It compares video durations with the catalog to confirm the IDs instead. The captions file does not quote commas, so 35 Pure captions arrive split across columns. `fetch-metadata` rejoins them and records the count in `manifest.json`; those rows have lost their cover text, and 11 may be missing words after a third comma.
 - **There is no footage.** KuaiRand publishes logs and metadata, so each card is a poster built from the caption, with a playback clock running at 4×. A card counts as a long view after 18 seconds of video time, or at the end of a shorter video.
 - **Each page of the feed** mixes videos from topics the viewer asked for, topics they liked or watched, and overall popularity. With no interests or activity it matches `recsys feed`. A "less" topic is moved down, not removed. The mix is hand-set and has not been evaluated offline.
 - **Demo activity** stays in the local SQLite file and never enters the KuaiRand data or benchmarks.

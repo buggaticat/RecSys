@@ -127,6 +127,16 @@ class MetadataTest(unittest.TestCase):
                          [("0", "one, two", "", "运动", ""), ("1", "", "", "运动", ""), ("2", "", "cover", "运动", "")])
         self.assertEqual((report["missing_caption_rows"], report["empty_captions"], report["durations_compared"]), (1, 2, 2))
 
+    def test_rejoins_captions_split_by_an_unquoted_comma(self) -> None:
+        # The release leaves the caption's second part in the duration column, and the
+        # duration, or a third part, in the cover-text column. "32" is a real cover text.
+        report = self.fetch([(0, "one", "1000.0", " two #tag"), (1, "a", "c", "b"), (2, "plain", "32", 3000)])
+        rows = list(read_video_text(self.root / "out" / "video_text.csv"))
+        self.assertEqual([(r["caption"], r["cover_text"]) for r in rows],
+                         [("one, two #tag", ""), ("a,b,c", ""), ("plain", "32")])
+        self.assertEqual((report["comma_split_captions_rejoined"], report["rejoined_captions_possibly_truncated"],
+                          report["durations_compared"], report["duration_mismatches"]), (2, 1, 2, 0))
+
     def test_rejects_wrong_ids_and_unsorted_files(self) -> None:
         for captions, message in (([(0, "a", "", 5), (2, "b", "", 9)], "ID mapping"),
                                   ([(2, "b", "", 3000), (0, "a", "", 1000)], "ascending")):
