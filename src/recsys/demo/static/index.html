@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RecSys: For You</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" type="module"></script>
+</head>
+<body>
+<header class="bar">
+  <p class="brand">RecSys</p>
+  <nav aria-label="Feed controls">
+    <button id="open-interests" type="button">Interests <span id="interest-count" hidden></span></button>
+    <button id="new-viewer" type="button">New viewer</button>
+  </nav>
+  <ul id="active-interests" aria-label="Active interests"></ul>
+  <p class="keys">↑ ↓ to move, space to pause, L to like</p>
+</header>
+
+<main id="feed" tabindex="0" aria-label="Video feed"></main>
+
+<div class="step">
+  <button id="previous" type="button" aria-label="Previous video"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+  <button id="next" type="button" aria-label="Next video"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+</div>
+
+<dialog id="welcome" aria-labelledby="welcome-title">
+  <h1 id="welcome-title" tabindex="-1">What do you want to watch?</h1>
+  <p class="lead">Add a few interests, or go straight to what’s popular. You can change them any time.</p>
+  <div class="slot"></div>
+  <button class="primary" type="button" data-close>Continue without interests</button>
+</dialog>
+
+<dialog id="interests" aria-labelledby="interests-title">
+  <h2 id="interests-title" tabindex="-1">Your interests</h2>
+  <div class="slot"></div>
+  <button class="primary" type="button" data-close>Done</button>
+</dialog>
+
+<dialog id="why" aria-labelledby="why-title">
+  <h2 id="why-title">Why this video</h2>
+  <div id="why-body"></div>
+  <button class="primary" type="button" data-close>Close</button>
+</dialog>
+
+<div id="editor" hidden>
+  <ul id="chosen"></ul>
+  <label for="phrase">Type an interest</label>
+  <input id="phrase" type="text" maxlength="200" autocomplete="off" placeholder="basketball drills">
+  <div id="matches" aria-live="polite"></div>
+  <p class="label" id="ideas-label">Popular topics</p>
+  <div id="ideas" class="chips" role="group" aria-labelledby="ideas-label"></div>
+</div>
+
+<div id="toast" role="status"></div>
+
+<template id="card">
+  <article class="card">
+    <div class="frame">
+      <div class="poster">
+        <div class="drift" aria-hidden="true"></div>
+        <p class="title" lang="zh"></p>
+        <svg class="paused" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>
+      </div>
+      <div class="meta">
+        <p class="reason"></p>
+        <p class="creator"></p>
+        <p class="caption" lang="zh"></p>
+        <p class="tags"></p>
+      </div>
+      <div class="rail">
+        <button class="like" type="button" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 21C5 15.5 2.500 12 2.500 8.300A5 5 0 0 1 12 6.200a5 5 0 0 1 9.500 2.100C21.500 12 19 15.500 12 21z"/></svg><span>Like</span></button>
+        <button class="skip" type="button"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m5.700 5.700 12.600 12.600"/></svg><span>Not for me</span></button>
+        <button class="info" type="button"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.200v.1"/></svg><span>Why</span></button>
+      </div>
+      <div class="playback"><span class="clock"></span><span class="counted"></span><div class="track"><i class="fill"></i><i class="mark"></i></div></div>
+    </div>
+  </article>
+</template>
+</body>
+</html>

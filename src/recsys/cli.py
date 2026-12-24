@@ -9,6 +9,7 @@ from pathlib import Path
 
 from recsys.data import prepare_splits
 from recsys.feed import empty_profile_feed
+from recsys.metadata import fetch_metadata
 from recsys.popularity import benchmark_popularity
 
 
@@ -45,6 +46,21 @@ def main() -> None:
     feed.add_argument("--as-of", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD",
                       help="Availability at the start of the supplied event date, after training.")
     feed.add_argument("--limit", type=int, default=10, help="Maximum videos to return (default: 10).")
+    metadata = commands.add_parser("fetch-metadata", help="Download captions and category names for the Pure videos.")
+    metadata.add_argument("--catalog", type=Path, required=True, help="Pure video basic metadata CSV.")
+    metadata.add_argument("--output-dir", type=Path, required=True, help="New directory for the joined text.")
+    bundle = commands.add_parser("build-demo", help="Precompute the browser demo's video cards.")
+    bundle.add_argument("--splits-dir", type=Path, required=True, help="Prepared split directory.")
+    bundle.add_argument("--catalog", type=Path, required=True, help="Pure video basic metadata CSV.")
+    bundle.add_argument("--popularity-run", type=Path, required=True, help="Existing popularity benchmark directory.")
+    bundle.add_argument("--metadata-dir", type=Path, required=True, help="Output directory of fetch-metadata.")
+    bundle.add_argument("--as-of", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD",
+                        help="Availability at the start of the supplied event date, after training.")
+    bundle.add_argument("--output", type=Path, required=True, help="New JSON file for the bundle.")
+    demo = commands.add_parser("demo", help="Serve the browser demo on this computer.")
+    demo.add_argument("--bundle", type=Path, required=True, help="File written by build-demo.")
+    demo.add_argument("--database", type=Path, required=True, help="SQLite file for demo sessions.")
+    demo.add_argument("--port", type=int, default=8000, help="Local port (default: 8000).")
     args = parser.parse_args()
 
     if args.command is None:
@@ -57,6 +73,16 @@ def main() -> None:
             result = benchmark_popularity(args.splits_dir, args.catalog, args.output_dir, args.k)
         elif args.command == "feed":
             result = empty_profile_feed(args.splits_dir, args.catalog, args.popularity_run, args.as_of, args.limit)
+        elif args.command == "fetch-metadata":
+            result = fetch_metadata(args.catalog, args.output_dir)
+        elif args.command == "build-demo":
+            from recsys.demo.bundle import build_bundle
+
+            result = build_bundle(args.splits_dir, args.catalog, args.popularity_run,
+                                  args.metadata_dir, args.as_of, args.output)
+        elif args.command == "demo":
+            _serve_demo(args.bundle, args.database, args.port)
+            return
         else:
             try:
                 from recsys.ranking import RankingConfig, benchmark_ranking
@@ -77,3 +103,20 @@ def main() -> None:
         parser.exit(2, f"recsys: {exc}\n")
 
     print(json.dumps(result, indent=2))
+
+
+def _serve_demo(bundle_path: Path, database: Path, port: int) -> None:
+    try:
+        import uvicorn
+
+        from recsys.demo.app import create_app
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"fastapi", "uvicorn"}:
+            raise
+        raise ValueError("Install the demo extra with python -m pip install -e .[demo].") from exc
+    from recsys.demo.bundle import load_bundle
+    from recsys.demo.store import Store
+
+    app = create_app(load_bundle(bundle_path), Store(database))
+    print(f"RecSys demo: http://127.0.0.1:{port}  (Ctrl+C to stop)", flush=True)
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

@@ -21,6 +21,8 @@ Download and unpack the official [KuaiRand-Pure archive](https://zenodo.org/reco
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
+The demo API tests also need `python -m pip install -e ".[demo,test]"` and are skipped without it.
+
 The command writes four CSVs and a `manifest.json` with input SHA-256 hashes and the impression, user, item, and long-view counts for each split. It preserves the input columns and assigns each impression a stable source-record ID. The output directory must be new. Use the standard training and validation files for model development and reserve both test files for final evaluation.
 
 ## Run the popularity benchmark
@@ -44,6 +46,24 @@ Run the popularity benchmark first, then use its existing output and the same ca
 ```
 
 The JSON response returns up to 10 video IDs and their training long-view counts. Ties go to the lower video ID. An earlier upload day or a prior training impression qualifies a video, and an explicit future upload date excludes it. The CLI interprets the supplied date as the start of the dataset's event day and checks that it follows the training window. If fewer videos qualify, the response includes the shortfall. It verifies the catalog and train file against the saved run and scans training once to establish earlier exposures. The result uses the offline KuaiRand catalog snapshot.
+
+## Run the browser demo
+
+A local, TikTok-style vertical feed. A new viewer can type interests or skip, then like, dismiss, and edit interests while scrolling. It uses popularity and topic matching only. The trained ranker is not connected.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[demo]"
+.\.venv\Scripts\recsys.exe fetch-metadata --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --output-dir data/raw/kuairand-supplement-pure
+.\.venv\Scripts\recsys.exe build-demo --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-pure-v1 --metadata-dir data/raw/kuairand-supplement-pure --as-of 2022-04-22 --output runs/demo-v1/bundle.json
+.\.venv\Scripts\recsys.exe demo --bundle runs/demo-v1/bundle.json --database runs/demo-v1/sessions.sqlite
+```
+
+Open the printed address. The first three commands are one-time setup, and only the last is needed to start the demo again.
+
+- **Captions and categories** come from the [KuaiRand supplement](https://zenodo.org/records/18159199) (CC BY 4.0). `fetch-metadata` reads only the start of its two ID-sorted files instead of all 6.9 GB, so it cannot check the published whole-file checksums. It compares video durations with the catalog to confirm the IDs instead.
+- **There is no footage.** KuaiRand publishes logs and metadata, so each card is a poster built from the caption, with a playback clock running at 4×. A card counts as a long view after 18 seconds of video time, or at the end of a shorter video.
+- **Each page of the feed** mixes videos from topics the viewer asked for, topics they liked or watched, and overall popularity. With no interests or activity it matches `recsys feed`. A "less" topic is moved down, not removed. The mix is hand-set and has not been evaluated offline.
+- **Demo activity** stays in the local SQLite file and never enters the KuaiRand data or benchmarks.
 
 ## Run the ranking benchmark
 
