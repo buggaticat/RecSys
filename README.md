@@ -37,6 +37,18 @@ The run saves `popularity.csv`, one result for each validation target in `valida
 
 The reference run on full Pure standard validation achieved **20.65% Recall@100** with 8,081 hits across 39,132 long-view impressions. All validation targets were eligible and every query received 100 candidates.
 
+Add `--hide-seen` to apply the hard filter that runs between retrieval and pre-ranking. It skips videos shown to the same user strictly before the query and reads further down the list to fill the pool. `metrics.json` reports how many videos each rule removed per query, how many targets were hidden, and recall at 100, 200, and 300 up to `--k`.
+
+```powershell
+.\.venv\Scripts\recsys.exe benchmark-popularity --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --k 300 --hide-seen --output-dir runs/popularity-pool300-hide-seen-v1
+```
+
+| Pool size | No filter | Seen videos hidden |
+| --- | ---: | ---: |
+| 100 | 20.65% | 21.65% |
+| 200 | 29.26% | 30.16% |
+| 300 | 35.99% | 37.22% |
+
 ## Request an empty-profile feed
 
 Run the popularity benchmark first, then use its existing output and the same catalog and split inputs.

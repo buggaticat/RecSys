@@ -31,6 +31,8 @@ def main() -> None:
     popularity.add_argument("--catalog", type=Path, required=True, help="Pure video basic metadata CSV.")
     popularity.add_argument("--output-dir", type=Path, required=True, help="New directory for results.")
     popularity.add_argument("--k", type=int, default=100, help="Number of candidates (default: 100).")
+    popularity.add_argument("--hide-seen", action="store_true",
+                            help="Skip videos shown to the same user before the query.")
     ranking = commands.add_parser(
         "benchmark-ranking", help="Train the CPU ranking baseline and score standard validation."
     )
@@ -70,7 +72,7 @@ def main() -> None:
         if args.command == "prepare-splits":
             result = prepare_splits(args.raw_dir, args.output_dir)["splits"]
         elif args.command == "benchmark-popularity":
-            result = benchmark_popularity(args.splits_dir, args.catalog, args.output_dir, args.k)
+            result = benchmark_popularity(args.splits_dir, args.catalog, args.output_dir, args.k, args.hide_seen)
         elif args.command == "feed":
             result = empty_profile_feed(args.splits_dir, args.catalog, args.popularity_run, args.as_of, args.limit)
         elif args.command == "fetch-metadata":

@@ -63,6 +63,14 @@ class PopularityTest(unittest.TestCase):
             rows = list(csv.reader(stream))
         self.assertEqual(rows[1:], [["1", "1"], ["2", "1"], ["3", "0"], ["4", "0"]])
 
+    def test_hide_seen_skips_only_strictly_earlier_impressions(self) -> None:
+        result = benchmark_popularity(self.root, self.catalog, self.output, k=2, hide_seen=True)
+        # Videos 1 and 3 were shown before their queries. Video 4 is first shown
+        # by its own query, so it stays and moves up into the freed slots.
+        self.assertEqual(result["targets_hidden_as_seen"], 2)
+        self.assertEqual(result["hits"], 1)
+        self.assertEqual(result["mean_removed_by_rule"], {"unavailable": 2 / 5, "seen": 14 / 5})
+
     def test_rejects_randomized_validation_without_output(self) -> None:
         self.write_split("standard_validation", [(1, 20220422, 1, 1, 1)])
         with self.assertRaisesRegex(ValueError, "is_rand"):
