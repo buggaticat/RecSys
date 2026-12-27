@@ -523,7 +523,8 @@ function renderInterests() {
   }));
   $("#interest-count").textContent = interests.length;
   $("#interest-count").hidden = !interests.length;
-  $("#welcome .primary").textContent = interests.length ? `Show my feed (${interests.length})` : "Start with popular videos";
+  $("#welcome .primary").textContent = interests.length ? `Show my feed (${interests.length})`
+    : $(".card", feed) ? "Keep watching popular videos" : "Start with popular videos";
 }
 
 let typing;
@@ -564,15 +565,47 @@ function openEditor(dialog) {
   (touch.matches ? $("h2", dialog) : $("#phrase")).focus();
 }
 
-$("#interests").addEventListener("close", async () => {
-  if (!edited) return;
+// After an edit, the videos still waiting are replaced and the viewer moves on to the new ones.
+async function refresh() {
   ended = false;
   await load(0);
   const named = profile.interests.slice(0, 3).map((entry) => `${entry.direction} ${entry.label}`).join(", ");
   toast(named ? `Feed updated: ${named}${profile.interests.length > 3 ? " and others" : ""}.` : "Feed updated: popular videos.");
   move(1);
+}
+$("#interests").addEventListener("close", () => { if (edited) refresh(); });
+
+// ---------- Home and videos ----------
+// The start screen is the home page. The address ends in #feed while videos are showing, so
+// the browser's Back button returns home and Forward returns to the same video.
+const FEED = "#feed";
+const watching = () => location.hash === FEED;
+
+function goHome() {
+  // An edit made in the Interests panel just before leaving still has to reach the feed.
+  const unseen = edited && $("#interests").open;
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  renderInterests();
+  openEditor($("#welcome"));
+  edited = unseen;
+}
+$("#home").addEventListener("click", () => {
+  // When home is the page before this one, going back is the honest move. A viewer who
+  // opened the videos directly has no such page, so the address changes in place.
+  if (history.state?.from === "home") return history.back();
+  history.replaceState(null, "", location.pathname + location.search);
+  goHome();
 });
-$("#welcome").addEventListener("close", () => { load(); feed.focus(); });
+window.addEventListener("popstate", () => {
+  if (watching()) $("#welcome").close();
+  else if (!$("#welcome").open) goHome();
+});
+$("#welcome").addEventListener("close", () => {
+  if (!watching()) history.pushState({ from: "home" }, "", FEED);
+  feed.focus();
+  if (!$(".card", feed)) load();
+  else if (edited) refresh();
+});
 $("#open-interests").addEventListener("click", () => openEditor($("#interests")));
 $("#new-viewer").addEventListener("click", () => toast(
   "Start over as a new viewer, with no interests or activity?", { action: "Start over", run: startOver }));
@@ -642,8 +675,10 @@ async function start() {
   (await api("topics")).forEach(offer);
   renderInterests();
   started = true;
-  if (returning) load();
-  else openEditor($("#welcome"));
   requestAnimationFrame(frame);
+  if (returning && watching()) return load();
+  // Anyone else starts at home, and a leftover #feed is taken off the address.
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  openEditor($("#welcome"));
 }
 start().catch(failed).finally(() => document.body.classList.remove("starting"));

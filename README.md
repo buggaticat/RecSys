@@ -64,7 +64,7 @@ Open the printed address. The first three commands are one-time setup, and only 
 - **There is no footage.** KuaiRand publishes logs and metadata, so each card is a poster built from the caption, with a playback clock running at 4×. A card counts as a long view after 18 seconds of video time, or at the end of a shorter video.
 - **Each page of the feed** mixes videos from topics the viewer asked for, topics they liked or watched, and overall popularity. With no interests or activity it matches `recsys feed`. A "less" topic is moved down, not removed. The mix is hand-set and has not been evaluated offline.
 - **Demo activity** stays in the local SQLite file and never enters the KuaiRand data or benchmarks.
-- **Keys:** ↑ and ↓ (or J and K) move between videos, Space pauses, and L likes. If the server stops, the page says so and sends any likes and long views it was holding once the server is back.
+- **Keys:** ↑ and ↓ (or J and K) move between videos, Space pauses, and L likes. The browser's Back button, or the arrow beside the name, returns to the start screen and keeps your place. If the server stops, the page says so and sends any likes and long views it was holding once the server is back.
 - **After re-running `fetch-metadata`,** run `build-demo` again. The page shows whatever captions the bundle captured when it was built.
 
 ## Run the ranking benchmark

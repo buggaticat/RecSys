@@ -96,8 +96,11 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 
 /* Controls */
 .bar { position: fixed; z-index: 5; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; padding: 10px var(--gutter); background: linear-gradient(rgb(0 0 0 / .55), transparent); pointer-events: none; }
-.bar nav, #active-interests { pointer-events: auto; }
+.bar nav, .brand button, #active-interests { pointer-events: auto; }
 .brand { font-weight: 900; font-size: 19px; letter-spacing: -.03em; }
+/* The name is also the way back to the start screen, so it carries a back arrow. */
+.brand button { display: inline-flex; align-items: center; gap: 6px; margin-left: -10px; font-weight: inherit; letter-spacing: inherit; }
+.brand svg { width: .95em; height: .95em; stroke-width: 2.6; }
 .bar nav { display: flex; gap: 4px; }
 .bar button { min-height: 44px; padding: 0 10px; font-weight: 650; border-radius: 8px; white-space: nowrap; transition: background-color .15s; }
 .bar button:hover { background: rgb(255 255 255 / .12); }
