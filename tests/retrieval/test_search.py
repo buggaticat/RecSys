@@ -13,7 +13,7 @@ from tests.helpers import make_log
 
 class SearchTest(unittest.TestCase):
     def test_popularity_breaks_ties_by_id_and_can_leave_out_shown_videos(self) -> None:
-        catalog = {video: 20220401 for video in (1, 2, 3, 4)}
+        catalog = dict.fromkeys((1, 2, 3, 4), 20220401)
         log = make_log(
             [(1, 3, 20220410, 1, 1), (2, 3, 20220410, 2, 1), (2, 2, 20220410, 3, 1),
              (3, 3, 20220410, 4, 0), (3, 4, 20220411, 5, 1)], catalog)

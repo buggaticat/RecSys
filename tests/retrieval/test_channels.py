@@ -20,7 +20,7 @@ class ChannelTest(unittest.TestCase):
         rows = [(1, 0), (1, 1), (2, 0), (2, 1), (3, 0), (3, 1), (4, 2), (4, 3), (5, 0)]
         self.log = make_log(
             [(user, video, 20220410, 1 + i, 1) for i, (user, video) in enumerate(rows)]
-            + [(5, 1, 20220411, 1, 1), (6, 1, 20220411, 2, 1)], {video: 20220401 for video in range(6)})
+            + [(5, 1, 20220411, 1, 1), (6, 1, 20220411, 2, 1)], dict.fromkeys(range(6), 20220401))
         self.fit = self.log.window(0, 20220410)
         # Request 0 is user 5, who has history. Request 1 is user 6, who has none.
         self.requests = long_view_requests(self.log, self.log.window(20220411, 20220411))

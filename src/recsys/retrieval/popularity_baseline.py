@@ -117,10 +117,11 @@ def _evaluate(
         for impression_id, event in queries:
             timestamp = (event.event_day, event.time_ms)
             target = event.video_id
-            rules = {"unavailable": lambda video_id: not eligible_video(video_id, timestamp, catalog, first_seen)}
+            rules = {"unavailable": lambda video_id: not eligible_video(
+                video_id, timestamp, catalog, first_seen)}  # noqa: B023
             if shown is not None:
                 viewed = shown[event.user_id]
-                rules["seen"] = lambda video_id: viewed.get(video_id, timestamp) < timestamp
+                rules["seen"] = lambda video_id: viewed.get(video_id, timestamp) < timestamp  # noqa: B023
                 seen_targets += rules["seen"](target)
             filtered = filter_candidates(ranked_ids, rules, k)
             candidates = filtered.kept

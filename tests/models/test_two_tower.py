@@ -21,7 +21,7 @@ class TwoTowerTest(unittest.TestCase):
         for i in range(240):
             user, video = int(rng.integers(8)), int(rng.integers(VIDEOS))
             rows.append((user, video, 20220410, 1 + i // 2, int(user % 2 == video % 2)))
-        self.log = make_log(rows, {video: 20220401 for video in range(VIDEOS)})
+        self.log = make_log(rows, dict.fromkeys(range(VIDEOS), 20220401))
         self.impressions = impression_requests(self.log, np.ones(len(rows), dtype=bool))
         self.history = History(self.log, self.log.long_view)
         self.softmax = CatalogSoftmax(self.impressions.target)

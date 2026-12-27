@@ -80,7 +80,9 @@ def quota_grid(channels: int, k: int, step: int) -> list[tuple[int, ...]]:
     return list(splits(k, channels))
 
 
-def tune_quotas(lists: Sequence[np.ndarray], targets: np.ndarray, k: int, items: int, step: int) -> tuple[tuple[int, ...], float]:
+def tune_quotas(
+    lists: Sequence[np.ndarray], targets: np.ndarray, k: int, items: int, step: int
+) -> tuple[tuple[int, ...], float]:
     """Pick the split with the best recall. Ties keep the split nearest the last channel alone."""
     # A target that no channel retrieved is a miss under every split.
     reachable = np.logical_or.reduce([(found == targets[:, None]).any(axis=1) for found in lists])

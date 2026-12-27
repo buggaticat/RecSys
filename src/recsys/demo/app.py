@@ -84,7 +84,7 @@ def create_app(bundle: Bundle, store: Store) -> FastAPI:
 
     @app.get("/api/feed")
     def feed(session: Session, limit: Annotated[int, Query(ge=1, le=30)] = 10,
-             exclude: Annotated[list[int], Query(max_length=60)] = []) -> dict:
+             exclude: Annotated[list[int], Query(max_length=60)] = []) -> dict:  # noqa: B006 - FastAPI copies it
         interests, revision = store.interests(session)
         interests = {topic: direction for topic, direction in interests.items() if topic in BY_ID}
         shown, history = store.activity(session)
