@@ -1,12 +1,15 @@
 """The interface every retrieval channel shares, and the popularity channel."""
 
+import os
+from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol
 
 import numpy as np
 
 from recsys.retrieval.log import History, Log, Requests, expand
 
-BLOCK = 1024
+BLOCK = 256  # Small enough for one block per thread to stay within about 300 MB.
+THREADS = min(6, max(1, (os.cpu_count() or 2) // 2))
 NOT_OFFERED = -np.inf
 
 
@@ -60,7 +63,8 @@ def retrieve(
     Equal scores follow `tie_rank`. Pass `shown` to leave out videos the user was already shown.
     """
     found = np.full((len(requests), k), -1, dtype=np.int32)
-    for start in range(0, len(requests), BLOCK):
+
+    def fill(start: int) -> None:
         block = requests[slice(start, start + BLOCK)]
         scores = channel.score(block, history) - tie_rank * 1e-10
         scores[log.available_from > block.time[:, None]] = NOT_OFFERED
@@ -72,4 +76,7 @@ def retrieve(
         order = np.argsort(-values, axis=1, kind="stable")
         offered = np.take_along_axis(values, order, axis=1) > NOT_OFFERED
         found[start:start + BLOCK] = np.where(offered, np.take_along_axis(top, order, axis=1), -1)
+
+    with ThreadPoolExecutor(THREADS) as pool:
+        list(pool.map(fill, range(0, len(requests), BLOCK)))
     return found

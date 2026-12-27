@@ -1,10 +1,13 @@
 """Merge channel lists into one pool of a fixed size, using a quota per channel."""
 
+import os
 from collections.abc import Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-BLOCK = 4096
+BLOCK = 1024
+THREADS = min(6, max(1, (os.cpu_count() or 2) // 2))
 
 
 def merge(lists: Sequence[np.ndarray], quotas: Sequence[int], k: int, items: int) -> tuple[np.ndarray, np.ndarray]:
@@ -83,9 +86,8 @@ def tune_quotas(lists: Sequence[np.ndarray], targets: np.ndarray, k: int, items:
     # A target that no channel retrieved is a miss under every split.
     reachable = np.logical_or.reduce([(found == targets[:, None]).any(axis=1) for found in lists])
     nearby = [found[reachable] for found in lists]
-    best, best_hits = None, -1
-    for quotas in quota_grid(len(lists), k, step):
-        hits = count_hits(nearby, quotas, targets[reachable], k, items) if reachable.any() else 0
-        if hits > best_hits:
-            best, best_hits = quotas, hits
-    return best, best_hits / len(targets)
+    grid = quota_grid(len(lists), k, step)
+    with ThreadPoolExecutor(THREADS) as pool:
+        hits = list(pool.map(lambda quotas: count_hits(nearby, quotas, targets[reachable], k, items), grid))
+    best = int(np.argmax(hits))  # The first of any ties.
+    return grid[best], hits[best] / len(targets)
