@@ -1,18 +1,13 @@
 """Evaluate an exact training-only popularity baseline."""
 
 import csv
-import hashlib
-import json
 from collections import Counter
 from itertools import islice
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from recsys.catalog import Timestamp, eligible_video, load_catalog
-from recsys.data import Impression, read_prepared_split
-
-TRAIN = "standard_train"
-VALIDATION = "standard_validation"
+from recsys.artifacts import InputFiles, publish_directory, require_new, write_json
+from recsys.data.catalog import Timestamp, eligible_video, load_catalog
+from recsys.data.splits import TRAIN, VALIDATION, Impression, read_prepared_split
 
 
 def benchmark_popularity(
@@ -21,23 +16,14 @@ def benchmark_popularity(
     """Fit on standard train and write a replayable standard-validation report."""
     if k < 1:
         raise ValueError("k must be positive.")
-    if output_dir.exists():
-        raise FileExistsError(f"Output directory already exists: {output_dir}")
+    require_new(output_dir)
 
     paths = {
         TRAIN: splits_dir / f"{TRAIN}.csv",
         VALIDATION: splits_dir / f"{VALIDATION}.csv",
         "video_catalog": catalog_path,
     }
-    inputs = {}
-    snapshots = {}
-    for name, path in paths.items():
-        snapshots[name] = path.stat()
-        with path.open("rb") as stream:
-            inputs[name] = {
-                "file": path.name,
-                "sha256": hashlib.file_digest(stream, "sha256").hexdigest(),
-            }
+    inputs = InputFiles(paths)
 
     catalog = load_catalog(catalog_path)
     counts: Counter[int] = Counter()
@@ -60,10 +46,7 @@ def benchmark_popularity(
     if not queries:
         raise ValueError("The standard validation split has no long-view queries.")
 
-    output_dir.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=".popularity-", dir=output_dir.parent) as temporary:
-        pending = Path(temporary) / "ready"
-        pending.mkdir()
+    with publish_directory(output_dir) as pending:
         popularity_file = pending / "popularity.csv"
         with popularity_file.open("w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream)
@@ -78,11 +61,7 @@ def benchmark_popularity(
             queries, ranked_ids, catalog, first_seen, counts, k,
             pending / "validation_predictions.csv",
         )
-        for name, path in paths.items():
-            current = path.stat()
-            original = snapshots[name]
-            if (current.st_size, current.st_mtime_ns) != (original.st_size, original.st_mtime_ns):
-                raise ValueError(f"{path.name} changed during the benchmark.")
+        inputs.check_unchanged()
         report = {
             "schema_version": 1,
             "dataset": "KuaiRand-Pure",
@@ -92,7 +71,7 @@ def benchmark_popularity(
             "evaluation_split": VALIDATION,
             "eligibility": "catalog member with earlier upload day or strictly earlier standard impression",
             "tie_break": "ascending video_id",
-            "inputs": inputs,
+            "inputs": inputs.record,
             "training_rows": train_rows,
             "validation_rows": validation_rows,
             "catalog_items": len(catalog),
@@ -100,10 +79,7 @@ def benchmark_popularity(
             "training_long_views": counts.total(),
             **results,
         }
-        (pending / "metrics.json").write_text(
-            json.dumps(report, indent=2) + "\n", encoding="utf-8"
-        )
-        pending.rename(output_dir)
+        write_json(pending / "metrics.json", report)
     return report
 
 

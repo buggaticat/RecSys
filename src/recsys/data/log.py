@@ -1,4 +1,4 @@
-"""Impressions as arrays, with strictly-earlier history and catalog eligibility."""
+"""Standard impressions as arrays, with each catalog video's first eligible time."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -7,11 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from recsys.catalog import load_catalog
-from recsys.data import Impression, read_prepared_split
-
-TRAIN = "standard_train"
-VALIDATION = "standard_validation"
+from recsys.data.catalog import load_catalog
+from recsys.data.splits import TRAIN, VALIDATION, Impression, read_prepared_split
 
 
 @dataclass(frozen=True)
@@ -42,7 +39,7 @@ class Log:
 
 @dataclass(frozen=True)
 class Requests:
-    """Long-view impressions to predict. Each one is a separate request."""
+    """Impressions to predict, each treated as a separate request. `target` is the video shown."""
 
     impression_id: np.ndarray
     user: np.ndarray
@@ -91,7 +88,7 @@ def log_from_columns(ids: np.ndarray, table: np.ndarray, catalog: dict[int, int 
     position = np.searchsorted(video_ids, table[:, 1]).clip(max=len(video_ids) - 1)
     item = np.where(video_ids[position] == table[:, 1], position, -1)
 
-    # Match recsys.catalog.eligible_video: an earlier upload day, or a strictly earlier impression.
+    # Match recsys.data.catalog.eligible_video: an earlier upload day, or a strictly earlier impression.
     never = time[-1] + 1
     upload_day = np.array([catalog[video] or 99991231 for video in video_ids.tolist()])
     after_upload = np.searchsorted(day, upload_day, side="right")
@@ -107,38 +104,13 @@ def log_from_columns(ids: np.ndarray, table: np.ndarray, catalog: dict[int, int 
 
 
 def long_view_requests(log: Log, rows: np.ndarray) -> Requests:
-    """Use every long view in the window as a request, including repeat views."""
-    rows = rows & log.long_view
+    """Use every selected long view as a request, including repeat views."""
+    return impression_requests(log, rows & log.long_view)
+
+
+def impression_requests(log: Log, rows: np.ndarray) -> Requests:
+    """Use every selected impression as a request, whatever its label."""
     return Requests(log.impression_id[rows], log.user[rows], log.item[rows], log.time[rows])
-
-
-class History:
-    """Each user's events in time order, for lookups strictly before a request."""
-
-    def __init__(self, log: Log, rows: np.ndarray) -> None:
-        rows = rows & (log.item >= 0)
-        self._span = int(log.time[-1]) + 2
-        key = log.user[rows].astype(np.int64) * self._span + log.time[rows]
-        order = np.argsort(key, kind="stable")
-        self._key = key[order]
-        self.item = log.item[rows][order]
-
-    def before(self, requests: Requests, last: int | None = None) -> tuple[np.ndarray, np.ndarray]:
-        """Return start and stop offsets into `item`, optionally only the `last` events."""
-        user = requests.user.astype(np.int64) * self._span
-        start = np.searchsorted(self._key, user)
-        stop = np.searchsorted(self._key, user + requests.time)
-        if last is not None:
-            start = np.maximum(start, stop - last)
-        return start, stop
-
-
-def expand(start: np.ndarray, stop: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Flatten [start, stop) ranges into (range index, offset) pairs."""
-    lengths = stop - start
-    owner = np.repeat(np.arange(len(start)), lengths)
-    offset = np.arange(len(owner)) - np.repeat(np.cumsum(lengths) - lengths, lengths)
-    return owner, offset + start[owner]
 
 
 def day_before(day: int, days: int = 1) -> int:

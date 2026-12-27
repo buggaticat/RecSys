@@ -3,8 +3,8 @@
 from collections import Counter
 from collections.abc import Collection, Iterator, Mapping, Sequence
 
+from recsys.data.topics import BY_ID
 from recsys.demo.bundle import Bundle, Video
-from recsys.topics import BY_ID
 
 # Each letter is one slot: declared Topic, History, or Popularity.
 SLOTS = {

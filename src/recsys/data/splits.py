@@ -3,14 +3,14 @@
 import csv
 import hashlib
 import io
-import json
 import os
 from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from tempfile import TemporaryDirectory
+
+from recsys.artifacts import publish_directory, require_new, write_json
 
 RELEASE_URL = "https://zenodo.org/records/10439422"
 SOURCES = (
@@ -18,9 +18,11 @@ SOURCES = (
     ("log_standard_4_22_to_5_08_pure.csv", 0, 20220422, 20220508),
     ("log_random_4_22_to_5_08_pure.csv", 1, 20220422, 20220508),
 )
+TRAIN = "standard_train"
+VALIDATION = "standard_validation"
 WINDOWS = {
-    "standard_train": (0, 20220408, 20220421),
-    "standard_validation": (0, 20220422, 20220428),
+    TRAIN: (0, 20220408, 20220421),
+    VALIDATION: (0, 20220422, 20220428),
     "standard_test": (0, 20220429, 20220508),
     "randomized_test": (1, 20220429, 20220508),
 }
@@ -61,21 +63,14 @@ class SplitCounts:
 
 def prepare_splits(raw_dir: Path, output_dir: Path) -> dict:
     """Validate the three release logs and publish a complete split directory."""
-    if output_dir.exists():
-        raise FileExistsError(f"Output directory already exists: {output_dir}")
+    require_new(output_dir)
     for name, *_ in SOURCES:
         if not (raw_dir / name).is_file():
             raise FileNotFoundError(f"Missing KuaiRand-Pure log: {raw_dir / name}")
 
-    output_dir.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=".splits-", dir=output_dir.parent) as temporary:
-        pending = Path(temporary) / "ready"
-        pending.mkdir()
+    with publish_directory(output_dir) as pending:
         manifest = _write_splits(raw_dir, pending)
-        (pending / "manifest.json").write_text(
-            json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
-        )
-        pending.rename(output_dir)
+        write_json(pending / "manifest.json", manifest)
     return manifest
 
 

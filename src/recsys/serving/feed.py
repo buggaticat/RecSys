@@ -1,15 +1,14 @@
 """Build the default KuaiRand feed for an empty viewer profile."""
 
 import csv
-import hashlib
-from datetime import date
 import json
+from datetime import date
 from pathlib import Path
 
-from recsys.catalog import Timestamp, eligible_video, load_catalog
-from recsys.data import WINDOWS, read_prepared_split
+from recsys.artifacts import fingerprint
+from recsys.data.catalog import Timestamp, eligible_video, load_catalog
+from recsys.data.splits import TRAIN, WINDOWS, read_prepared_split
 
-TRAIN = "standard_train"
 TRAIN_END = WINDOWS[TRAIN][2]
 
 
@@ -79,9 +78,7 @@ def _validate_bundle(run: Path, train: Path, catalog: Path) -> dict:
     except (KeyError, TypeError) as exc:
         raise ValueError("Popularity run is missing its training or catalog fingerprint.") from exc
     for name, path in ((TRAIN, train), ("video_catalog", catalog)):
-        with path.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        if digest != input_hashes[name]:
+        if fingerprint(path) != input_hashes[name]:
             raise ValueError(f"{path.name} differs from the popularity run input.")
     return report
 

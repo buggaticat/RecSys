@@ -1,15 +1,14 @@
 """Fetch the published captions and category names for the Pure catalog."""
 
 import csv
-import hashlib
 import io
-import json
 import math
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TextIO
 from urllib.request import Request, urlopen
+
+from recsys.artifacts import fingerprint, publish_directory, require_new, write_json
 
 RECORD_URL = "https://zenodo.org/records/18159199"
 SOURCES = {
@@ -38,8 +37,7 @@ def fetch_metadata(catalog_path: Path, output_dir: Path,
     checked; durations are compared with the catalog to confirm the ID mapping.
     Captions that an unquoted comma split are rejoined and counted.
     """
-    if output_dir.exists():
-        raise FileExistsError(f"Output directory already exists: {output_dir}")
+    require_new(output_dir)
     durations = _catalog_durations(catalog_path)
     with opener(SOURCES["captions"]) as stream:
         captions = _read_prefix(stream, CAPTION_COLUMNS, durations.keys(), "captions")
@@ -67,10 +65,7 @@ def fetch_metadata(catalog_path: Path, output_dir: Path,
         rows.append((video_id, _known(text.get("caption", "")), _known(text.get("show_cover_text", "")),
                      "" if duration is None else round(duration), *names, *probs))
 
-    output_dir.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=".metadata-", dir=output_dir.parent) as temporary:
-        pending = Path(temporary) / "ready"
-        pending.mkdir()
+    with publish_directory(output_dir) as pending:
         output = pending / "video_text.csv"
         with output.open("w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream)
@@ -79,7 +74,7 @@ def fetch_metadata(catalog_path: Path, output_dir: Path,
         manifest = {
             "schema_version": 1, "dataset": "KuaiRand-Pure", "reference_release": RECORD_URL,
             "license": "CC BY 4.0", "sources": SOURCES, "source_checksums_verified": False,
-            "catalog_sha256": _sha256(catalog_path), "video_text_sha256": _sha256(output),
+            "catalog_sha256": fingerprint(catalog_path), "video_text_sha256": fingerprint(output),
             "catalog_videos": len(durations),
             "missing_caption_rows": len(durations.keys() - captions.keys()),
             "missing_category_rows": len(durations.keys() - categories.keys()),
@@ -89,8 +84,7 @@ def fetch_metadata(catalog_path: Path, output_dir: Path,
             "rejoined_captions_possibly_truncated": truncated,
             "durations_compared": compared, "duration_mismatches": mismatched,
         }
-        (pending / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        pending.rename(output_dir)
+        write_json(pending / "manifest.json", manifest)
     return manifest
 
 
@@ -192,8 +186,3 @@ def _number(value: str) -> float | None:
     except ValueError:
         return None
     return number if math.isfinite(number) and number > 0 else None
-
-
-def _sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
