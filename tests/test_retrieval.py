@@ -125,7 +125,7 @@ class ChannelTest(unittest.TestCase):
                     weights[index] = original
                     self.assertAlmostEqual((losses[0] - losses[1]) / 2e-5, gradients[name][index], places=6)
 
-    def test_two_tower_starts_at_popularity_and_repeats_from_its_seed(self) -> None:
+    def test_two_tower_starts_at_popularity_needs_history_and_repeats_from_its_seed(self) -> None:
         vectors = np.zeros((6, 1), dtype=np.float32)
         requests, history = training_requests(self.log, self.fit)
         runs = []
@@ -135,8 +135,10 @@ class ChannelTest(unittest.TestCase):
             losses = list(model.train(requests, history, epochs=20, batch=4, rate=0.05))
             self.assertLess(losses[-1], losses[0])
             runs.append(model.score(self.requests, self.history))
-        # User 6 has no history, so the untrained score is the log share of long views.
-        self.assertEqual(np.argsort(-before[1], kind="stable")[:2].tolist(), [0, 1])
+        # The untrained vectors are tiny, so the starting order is the share of long views.
+        self.assertEqual(np.argsort(-before[0], kind="stable")[:2].tolist(), [0, 1])
+        # User 6 has no history and is left to popularity.
+        self.assertFalse(np.isfinite(before[1]).any())
         np.testing.assert_array_equal(runs[0], runs[1])
 
 

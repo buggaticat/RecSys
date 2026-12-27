@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from recsys.retrieval.channels import Popularity
+from recsys.retrieval.channels import NOT_OFFERED, Popularity
 from recsys.retrieval.log import History, Log, Requests, expand, long_view_requests
 
 SCORE_ROWS = 256
@@ -39,7 +39,7 @@ class TwoTower:
     """Score = user vector . video vector + video bias.
 
     User tower: a decayed, length-normalized sum of learned vectors for recent long views,
-    then a learned linear layer. An empty history uses a learned default vector.
+    then a learned linear layer. It offers nothing without history, so popularity serves those requests.
     Video tower: a learned vector per video plus a projection of its topics.
     The loss is a softmax over the whole catalog, so no negatives are sampled.
     """
@@ -55,7 +55,6 @@ class TwoTower:
         self.weights = {
             "watched": rng.normal(0, small, (log.items, size)).astype(np.float32),
             "layer": np.eye(size, dtype=np.float32),
-            "empty": np.zeros(size, dtype=np.float32),
             "video": rng.normal(0, small, (log.items, size)).astype(np.float32),
             "topic": np.zeros((vectors.shape[1], size), dtype=np.float32),
             "bias": np.log(popularity / popularity.sum()),
@@ -73,16 +72,16 @@ class TwoTower:
         watched = self.weights["watched"]
         weight = (weight / length[owner]).astype(watched.dtype)[:, None]
         viewed = history.item[offset]
-        pooled = _sum_by(owner, watched[viewed] * weight, len(requests))
-        pooled[length == 0] = self.weights["empty"]
-        return pooled, owner, viewed, weight
+        return _sum_by(owner, watched[viewed] * weight, len(requests)), owner, viewed, weight
 
     def _videos(self) -> np.ndarray:
         return self.weights["video"] + self.vectors @ self.weights["topic"]
 
     def score(self, requests: Requests, history: History) -> np.ndarray:
-        user = self._pool(requests, history)[0] @ self.weights["layer"]
-        return (user @ self._videos().T + self.weights["bias"]).astype(np.float64)
+        pooled, owner, *_ = self._pool(requests, history)
+        scores = (pooled @ self.weights["layer"] @ self._videos().T + self.weights["bias"]).astype(np.float64)
+        scores[np.bincount(owner, minlength=len(requests)) == 0] = NOT_OFFERED
+        return scores
 
     def gradients(self, requests: Requests, history: History) -> tuple[float, dict[str, np.ndarray]]:
         """Return the mean softmax loss and its gradient for every weight."""
@@ -110,7 +109,6 @@ class TwoTower:
         to_watched = _sum_by(viewed[by_video], (to_pooled[owner] * weight)[by_video], len(videos))
         return loss / len(user), {
             "watched": to_watched, "layer": pooled.T @ to_user,
-            "empty": to_pooled[np.bincount(owner, minlength=len(user)) == 0].sum(axis=0),
             "video": to_video, "topic": self.vectors.T @ to_video, "bias": to_bias,
         }
 
@@ -148,5 +146,7 @@ class TwoTower:
 
 
 def training_requests(log: Log, fit_rows: np.ndarray) -> tuple[Requests, History]:
-    """Treat each training long view as a request that sees only strictly earlier long views."""
-    return long_view_requests(log, fit_rows & (log.item >= 0)), History(log, log.long_view & fit_rows)
+    """Treat each training long view with an earlier one as a request that sees only those earlier views."""
+    requests, history = long_view_requests(log, fit_rows & (log.item >= 0)), History(log, log.long_view & fit_rows)
+    start, stop = history.before(requests)
+    return requests[stop > start], history
