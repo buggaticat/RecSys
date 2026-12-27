@@ -23,8 +23,8 @@
 ## Code review and model promotion
 
 - Keep `main` as the permanent integration branch. Start changes on short-lived `codex/<task>` branches and merge through pull requests after review and relevant checks. Add a long-lived `dev` branch only if a coordinated release needs its own integration branch.
-- Keep pull-request checks fast and repeatable. Use small fixtures for the CLI, chronological split, exposure-policy isolation, and metrics as they land. Run full training and benchmark jobs separately.
-- Train model candidates from an identified Git commit. Record the dataset and feature versions, training configuration, seed, metrics, and artifact IDs. Code review approves the implementation. Model evaluation determines which version the feed serves.
+- Keep pull-request checks fast and repeatable. Use small fixtures for the CLI, chronological split, exposure-policy isolation, and metrics as they land. Run full training and benchmark jobs separately. Run `ruff check .` and the test suite before opening a pull request, because CI runs both.
+- Train model candidates from an identified Git commit. Record the dataset and feature versions, training configuration, seed, metrics, and artifact IDs. Code review approves the implementation. Model evaluation determines which version the feed serves. Compare ranker settings with `recsys sweep`, which scores them on the last training days. Change the champion only with `recsys promote` or `recsys rollback`.
 - Once the local feed exists, compare each candidate with the current benchmark or serving baseline. Replay fixed requests to check feature and score parity, eligibility, and latency. A staging replay can run a bundle built from `main`. Promote the exact compatible bundle that passed, including its retriever and index when applicable. Keep the previous compatible bundle available for rollback.
 
 ## Machine learning engineering
