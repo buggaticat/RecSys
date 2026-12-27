@@ -8,8 +8,40 @@ From the repository root, with Python 3.11 or newer:
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e .
+.\.venv\Scripts\python.exe -m pip install -e ".[ranking,demo,test]"
 .\.venv\Scripts\recsys.exe --help
+.\.venv\Scripts\python.exe -m unittest discover -s tests -t .
+```
+
+The extras add NumPy for the learned models and FastAPI for the browser demo. The full test suite needs all three.
+
+## Repository layout
+
+The package has one folder per recommendation stage, on top of shared folders that know nothing about stages. Imports only point down this list.
+
+| Folder in `src/recsys` | What it holds |
+| --- | --- |
+| `demo`, `serving` | The browser demo and the request-time feed |
+| `retrieval` | Channels (`popularity`, `itemcf`, `content`, `two_tower`), exact search, quota merging, and the channel experiment |
+| `ranking` | Ranking features and the fine-ranking benchmark |
+| `models` | The two-tower model with its training objectives, the factorization machine, and Adam |
+| `evaluation` | Recall with paired user bootstrap, GAUC, and nDCG@5 |
+| `data` | Splits, catalog eligibility, the impression log, user history, captions, and topics |
+| `artifacts.py`, `parallel.py` | Input fingerprints, all-or-nothing run folders, and the shared thread pool |
+
+Tests mirror these folders. Documents are in [`docs/`](docs/README.md).
+
+**To add a retrieval channel,** subclass `Channel` in `retrieval/channels`, implement `fit` and `score`, and register it in `retrieval/benchmark.py`.
+
+**To reuse the two-tower for another stage,** train a separate copy with that stage's objective. Retrieval learns to pick a video from the whole catalog. Pre-ranking can learn from the observed `long_view` labels and score only its candidates:
+
+```python
+model = TwoTower(video_features, video_bias, TwoTowerConfig(seed=0))
+requests = impression_requests(log, training_rows)
+objective = LabelLogLoss(requests.target, log.long_view[training_rows])
+for loss in model.train(requests, history, objective, epochs=5):
+    print(loss)
+scores = model.score_candidates(later_requests, history, candidate_pool)
 ```
 
 ## Prepare the Phase 1 dataset
@@ -18,10 +50,7 @@ Download and unpack the official [KuaiRand-Pure archive](https://zenodo.org/reco
 
 ```powershell
 .\.venv\Scripts\recsys.exe prepare-splits --raw-dir data/raw/kuairand-pure --output-dir data/processed/kuairand-pure-v1
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
-
-The demo API tests also need `python -m pip install -e ".[demo,test]"` and are skipped without it.
 
 The command writes four CSVs and a `manifest.json` with input SHA-256 hashes and the impression, user, item, and long-view counts for each split. It preserves the input columns and assigns each impression a stable source-record ID. The output directory must be new. Use the standard training and validation files for model development and reserve both test files for final evaluation.
 
@@ -36,6 +65,43 @@ Each standard-validation long view gives one query and one observed target. The 
 The run saves `popularity.csv`, one result for each validation target in `validation_predictions.csv`, and input checksums, candidate coverage, and Recall@100 in `metrics.json`. The report shows recall across all positive queries and among eligible targets. Use a new output directory for each run.
 
 The reference run on full Pure standard validation achieved **20.65% Recall@100** with 8,081 hits across 39,132 long-view impressions. All validation targets were eligible and every query received 100 candidates.
+
+## Run the retrieval benchmark
+
+```powershell
+.\.venv\Scripts\recsys.exe benchmark-retrieval --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --output-dir runs/retrieval-pure-v2
+```
+
+This adds retrieval channels one at a time while always returning 100 videos, so recall cannot rise just because more videos were fetched. It takes about eight minutes. `--channels popularity itemcf` runs a shorter ladder.
+
+- **Tuning.** Settings and quotas are chosen on April 19–21, the last three training days, separately for every set of channels. Models are then refitted on all of training and scored on validation. Test files stay sealed.
+- **Shared rules.** Every run leaves out videos the user was already shown. Requests see only strictly earlier long views. A request with no history gets popularity.
+- **Uncertainty.** Every interval resamples the same users for every run.
+
+### Channel results on validation
+
+| Pool of 100 videos | Recall@100 | Change from the row above (95% interval) | Slots chosen |
+| --- | --- | --- | --- |
+| Popularity | 21.65% | | 100 |
+| + ItemCF | 36.66% | +15.00 points (14.51 to 15.47) | ItemCF 100 |
+| + Content | 36.66% | 0 | Content 0 |
+| + Two-tower | **40.11%** | +3.46 points (3.03 to 3.88) | Two-tower 60, ItemCF 40 |
+
+Popularity scores 20.65% when repeats are allowed, which reproduces the popularity benchmark's 8,081 hits. Leaving out shown videos is worth the other point.
+
+| Channel | Alone | Lost if removed from the full set |
+| --- | --- | --- |
+| Popularity | 21.65% | 0.45 points |
+| ItemCF | 36.20% | 0.99 points |
+| Content | 17.63% | 0 |
+| Two-tower | 38.68% | 3.46 points |
+
+- **Popularity** gets no slots of its own but still fills short lists, mainly for people with no history.
+- **Content** helps popularity on its own (22.20% in a separate three-channel run) and adds nothing once ItemCF is present, so it can be left out of this pool.
+- **History** decides the gain. People with no earlier long view stay at popularity's 28.00%. People with one to four go from 21.72% to 38.53%.
+- **The biggest hits lose out.** Recall on videos with more than 1,000 training impressions falls from 82.03% to 72.84%, while recall on videos with 101 to 1,000 rises from 1.13% to 32.93%.
+
+These are offline results on videos that Kuaishou chose to show. In a check on the tuning days, ItemCF also retrieved more of the videos people were shown and did not long-view (20.9%, against 13.3% for popularity), so part of the gain is predicting what gets shown. An online claim would need a live test.
 
 ## Request an empty-profile feed
 
@@ -93,7 +159,7 @@ The seed-0 run trained on 1,141,112 impressions and scored all 124,909 validatio
 The local model improved the mean by **0.0207**, with a **95% paired user-bootstrap interval of +0.0184 to +0.0232** for the fixed checkpoint on this validation set. Those intervals describe the observed validation population after epoch selection. The overall gain did not hold on every surface. Tab 4 had validation nDCG@5 of 0.5457 for the FM and 0.5467 for popularity across 7,877 impressions. The [run metrics](runs/ranking-pure-v1/metrics.json) contain all duration and surface slices. All 124,909 logits reproduced from the saved weights and encoder. [Published TechJam reference](https://github.com/TimSeah/TikTokTechJam2026/blob/main/docs/problem_statement.md#24-available-resources--data)
 ## Explore KuaiRand-Pure
 
-Open [the executed notebook](notebooks/kuairand_pure_eda.ipynb) in VS Code or Jupyter to see the charts and aggregated results. The [EDA report](notebooks/KUAIRAND_PURE_EDA_REPORT.md) explains the findings and the follow-up experiments they motivate.
+Open [the executed notebook](notebooks/kuairand_pure_eda.ipynb) in VS Code or Jupyter to see the charts and aggregated results. The [EDA report](docs/reports/kuairand_pure_eda.md) explains the findings and the follow-up experiments they motivate.
 
 For a fresh run, prepare the splits and popularity artifacts using the commands above. Install the analysis dependencies in the Python environment you select as the notebook kernel.
 
@@ -105,4 +171,4 @@ Select that kernel and choose **Run All**. The notebook reads the standard train
 
 ## Project documents
 
-- [Agent instructions](AGENTS.md) define coding and experiment practices.
+The [documentation index](docs/README.md) lists the reports. [AGENTS.md](AGENTS.md) defines coding and experiment practices.
