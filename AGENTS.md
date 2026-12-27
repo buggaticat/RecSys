@@ -12,7 +12,7 @@
 ## Software engineering
 
 - Keep a single installable Python package under `src/recsys`. Use the CLI for repeatable runs and keep argument parsing separate from pipeline logic.
-- Place code with the stage that owns it. The request stages are retrieval, pre-ranking, ranking, and re-ranking, with one folder each once they have code. Shared code goes in `data`, `models`, `evaluation`, or `serving`, and shared folders never import from a stage. Tests mirror the package folders.
+- Place code with the stage that owns it. The request stages are retrieval, filtering, pre-ranking, ranking, and re-ranking, with one folder each once they have code. Shared code goes in `data`, `models`, `evaluation`, or `serving`, and shared folders never import from a stage. Tests mirror the package folders.
 - Give a model its data and objective from outside, so another stage can train its own copy. See the [repository layout](README.md#repository-layout) for the pattern.
 - Keep shared interfaces for catalog eligibility, profile context, evaluation, and serving, and reuse feature transforms across offline and online scoring.
 - Prefer small changes with clear inputs and outputs. Use type hints on interfaces and explicit names for time units, splits, and metrics. Pass paths, seeds, and settings explicitly. Keep Windows and CPU execution working.

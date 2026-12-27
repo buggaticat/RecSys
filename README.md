@@ -17,12 +17,13 @@ The extras add NumPy for the learned models and FastAPI for the browser demo. Th
 
 ## Repository layout
 
-The package has one folder per recommendation stage, on top of shared folders that know nothing about stages. Imports only point down this list.
+The package has one folder per recommendation stage, on top of shared folders that know nothing about stages. Imports only point down this list, never up.
 
 | Folder in `src/recsys` | What it holds |
 | --- | --- |
 | `demo`, `serving` | The browser demo and the request-time feed |
 | `retrieval` | Channels (`popularity`, `itemcf`, `content`, `two_tower`), exact search, quota merging, and the channel experiment |
+| `filtering` | Hard rules that hide videos between retrieval and pre-ranking |
 | `ranking` | Ranking features and the fine-ranking benchmark |
 | `models` | The two-tower model with its training objectives, the factorization machine, and Adam |
 | `evaluation` | Recall with paired user bootstrap, GAUC, and nDCG@5 |
@@ -66,6 +67,18 @@ The run saves `popularity.csv`, one result for each validation target in `valida
 
 The reference run on full Pure standard validation achieved **20.65% Recall@100** with 8,081 hits across 39,132 long-view impressions. All validation targets were eligible and every query received 100 candidates.
 
+Add `--hide-seen` to apply the hard filter that runs between retrieval and pre-ranking. It skips videos shown to the same user strictly before the query and reads further down the list to fill the pool. `metrics.json` reports how many videos each rule removed per query, how many targets were hidden, and recall at 100, 200, and 300 up to `--k`.
+
+```powershell
+.\.venv\Scripts\recsys.exe benchmark-popularity --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --k 300 --hide-seen --output-dir runs/popularity-pool300-hide-seen-v1
+```
+
+| Pool size | No filter | Seen videos hidden |
+| --- | ---: | ---: |
+| 100 | 20.65% | 21.65% |
+| 200 | 29.26% | 30.16% |
+| 300 | 35.99% | 37.22% |
+
 ## Run the retrieval benchmark
 
 ```powershell
@@ -82,12 +95,14 @@ This adds retrieval channels one at a time while always returning 100 videos, so
 
 | Pool of 100 videos | Recall@100 | Change from the row above (95% interval) | Slots chosen |
 | --- | --- | --- | --- |
-| Popularity | 21.65% | | 100 |
+| Popularity, seen videos hidden | 21.65% | | 100 |
 | + ItemCF | 36.66% | +15.00 points (14.51 to 15.47) | ItemCF 100 |
 | + Content | 36.66% | 0 | Content 0 |
 | + Two-tower | **40.11%** | +3.46 points (3.03 to 3.88) | Two-tower 60, ItemCF 40 |
 
-Popularity scores 20.65% when repeats are allowed, which reproduces the popularity benchmark's 8,081 hits. Leaving out shown videos is worth the other point.
+Popularity scores 20.65% when repeats are allowed. Both popularity numbers match `benchmark-popularity`, with and without `--hide-seen`.
+
+The current plan pre-ranks a merged pool of 200–300 videos. These results are for 100, so quotas and gains still need measuring at 200 and 300.
 
 | Channel | Alone | Lost if removed from the full set |
 | --- | --- | --- |
@@ -130,7 +145,7 @@ Open the printed address. The first three commands are one-time setup, and only 
 - **There is no footage.** KuaiRand publishes logs and metadata, so each card is a poster built from the caption, with a playback clock running at 4×. A card counts as a long view after 18 seconds of video time, or at the end of a shorter video.
 - **Each page of the feed** mixes videos from topics the viewer asked for, topics they liked or watched, and overall popularity. With no interests or activity it matches `recsys feed`. A "less" topic is moved down, not removed. The mix is hand-set and has not been evaluated offline.
 - **Demo activity** stays in the local SQLite file and never enters the KuaiRand data or benchmarks.
-- **Keys:** ↑ and ↓ (or J and K) move between videos, Space pauses, and L likes. If the server stops, the page says so and sends any likes and long views it was holding once the server is back.
+- **Keys:** ↑ and ↓ (or J and K) move between videos, Space pauses, and L likes. The browser's Back button, or the arrow beside the name, returns to the start screen and keeps your place. If the server stops, the page says so and sends any likes and long views it was holding once the server is back.
 - **After re-running `fetch-metadata`,** run `build-demo` again. The page shows whatever captions the bundle captured when it was built.
 
 ## Run the ranking benchmark

@@ -53,7 +53,10 @@ def _add_benchmark_popularity(commands: argparse._SubParsersAction) -> None:
         "benchmark-popularity", help="Score training-only popularity on standard validation.")
     _add_benchmark_paths(command)
     command.add_argument("--k", type=int, default=100, help="Number of candidates (default: 100).")
-    command.set_defaults(run=lambda args: benchmark_popularity(args.splits_dir, args.catalog, args.output_dir, args.k))
+    command.add_argument("--hide-seen", action="store_true",
+                         help="Skip videos shown to the same user before the query.")
+    command.set_defaults(run=lambda args: benchmark_popularity(
+        args.splits_dir, args.catalog, args.output_dir, args.k, args.hide_seen))
 
 
 def _add_benchmark_retrieval(commands: argparse._SubParsersAction) -> None:
