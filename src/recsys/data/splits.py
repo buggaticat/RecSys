@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import io
+import json
 import os
 from collections.abc import Iterator
 from contextlib import ExitStack
@@ -188,6 +189,21 @@ def parse_impression(
     if long_view not in (0, 1):
         raise ValueError(f"{location}: long_view must be 0 or 1.")
     return Impression(user_id, video_id, event_day, time_ms, long_view)
+
+
+def check_splits(splits_dir: Path, names: tuple[str, ...] = (TRAIN, VALIDATION)) -> dict[str, dict[str, int]]:
+    """Reread prepared splits and compare their counts with the manifest. Other splits stay unopened."""
+    manifest = json.loads((splits_dir / "manifest.json").read_text(encoding="utf-8"))
+    found = {}
+    for name in names:
+        counts = SplitCounts()
+        for _, event in read_prepared_split(splits_dir / f"{name}.csv", name):
+            counts.add(event.user_id, event.video_id, event.long_view)
+        found[name] = counts.report()
+        expected = {key: manifest["splits"][name][key] for key in found[name]}
+        if found[name] != expected:
+            raise ValueError(f"{name}.csv has {found[name]}, but its manifest records {expected}.")
+    return found
 
 
 def read_prepared_split(path: Path, split: str) -> Iterator[tuple[str, Impression]]:

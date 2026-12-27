@@ -26,6 +26,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command")
     for add_command in (
         _add_prepare_splits, _add_benchmark_popularity, _add_benchmark_retrieval, _add_benchmark_ranking,
+        _add_sweep, _add_retrain, _add_register, _add_models, _add_promote, _add_rollback,
         _add_feed, _add_fetch_metadata, _add_build_demo, _add_demo,
     ):
         add_command(commands)
@@ -76,7 +77,7 @@ def _run_benchmark_retrieval(args: argparse.Namespace) -> dict:
         from recsys.retrieval.experiment import RetrievalConfig
     report = benchmark_retrieval(
         args.splits_dir, args.catalog, args.metadata_dir, args.output_dir, args.channels or CHANNELS,
-        RetrievalConfig(seed=args.seed), say=lambda message: print(message, file=sys.stderr, flush=True),
+        RetrievalConfig(seed=args.seed), say=_say,
     )
     return {key: report[key] for key in ("runs", "each_step", "lost_without", "elapsed_seconds")}
 
@@ -96,6 +97,97 @@ def _run_benchmark_ranking(args: argparse.Namespace) -> dict:
     report = benchmark_ranking(args.splits_dir, args.catalog, args.output_dir,
                                RankingConfig(epochs=args.epochs, seed=args.seed))
     return {key: report[key] for key in ("best_epoch", "validation", "paired_user_bootstrap", "elapsed_seconds")}
+
+
+def _add_sweep(commands: argparse._SubParsersAction) -> None:
+    command = commands.add_parser("sweep", help="Train many ranking settings side by side and compare them.")
+    command.add_argument("--spec", type=Path, required=True, help="Experiment file, such as experiments/ranking.toml.")
+    _add_benchmark_paths(command)
+    command.add_argument("--parallel", type=int, default=3, help="Variants to train at once (default: 3).")
+    _add_store(command)
+    command.set_defaults(run=_run_sweep)
+
+
+def _run_sweep(args: argparse.Namespace) -> dict:
+    registry = _open_registry(args)
+    from recsys.lifecycle.sweep import run_sweep
+
+    result = run_sweep(args.spec, args.splits_dir, args.catalog, args.output_dir, registry, args.parallel, _say)
+    if result["failures"]:
+        print(json.dumps(result, indent=2))
+        raise ValueError(f"{len(result['failures'])} variants failed. Run the same command again to retry them.")
+    return result
+
+
+def _add_retrain(commands: argparse._SubParsersAction) -> None:
+    command = commands.add_parser("retrain", help="Check the data, train a ranker, and register it as a new version.")
+    _add_benchmark_paths(command)
+    _add_store(command)
+    for name, kind in (("factors", int), ("learning-rate", float), ("epochs", int), ("seed", int)):
+        command.add_argument(f"--{name}", type=kind, help="Overrides the default setting.")
+    command.add_argument("--promote", action="store_true", help="Make it the champion if every check passes.")
+    command.set_defaults(run=_run_retrain)
+
+
+def _run_retrain(args: argparse.Namespace) -> dict:
+    registry = _open_registry(args)
+    from recsys.lifecycle.retrain import retrain
+    from recsys.ranking.benchmark import RankingConfig
+
+    settings = {name: getattr(args, name) for name in ("factors", "learning_rate", "epochs", "seed")}
+    config = RankingConfig(**{name: value for name, value in settings.items() if value is not None})
+    return retrain(args.splits_dir, args.catalog, args.output_dir, registry, config, args.promote, _say)
+
+
+def _add_register(commands: argparse._SubParsersAction) -> None:
+    command = commands.add_parser("register", help="Check a finished ranking run and add it as a model version.")
+    command.add_argument("--run-dir", type=Path, required=True, help="Folder written by benchmark-ranking or retrain.")
+    _add_split_inputs(command)
+    _add_store(command)
+    command.set_defaults(run=_run_register)
+
+
+def _run_register(args: argparse.Namespace) -> dict:
+    registry = _open_registry(args)
+    from recsys.lifecycle.retrain import register
+
+    return register(args.run_dir, args.splits_dir, args.catalog, registry)
+
+
+def _add_models(commands: argparse._SubParsersAction) -> None:
+    command = commands.add_parser("models", help="List model versions and which one is the champion.")
+    _add_store(command)
+    command.set_defaults(run=lambda args: {"versions": _open_registry(args).describe()})
+
+
+def _add_promote(commands: argparse._SubParsersAction) -> None:
+    command = commands.add_parser("promote", help="Check a version against the champion and replace it if it passes.")
+    command.add_argument("--model-version", type=int, required=True, help="Number shown by the models command.")
+    _add_split_inputs(command)
+    _add_store(command)
+    command.set_defaults(run=_run_promote)
+
+
+def _run_promote(args: argparse.Namespace) -> dict:
+    registry = _open_registry(args)
+    from recsys.lifecycle.retrain import promote_version
+
+    result = promote_version(args.model_version, args.splits_dir, args.catalog, registry)
+    if not result["passed"]:
+        print(json.dumps(result, indent=2))
+        raise ValueError(f"Version {args.model_version} failed a check, so the champion has not changed.")
+    return result
+
+
+def _add_rollback(commands: argparse._SubParsersAction) -> None:
+    command = commands.add_parser("rollback", help="Make the previous version the champion again.")
+    _add_store(command)
+    command.set_defaults(run=_run_rollback)
+
+
+def _run_rollback(args: argparse.Namespace) -> dict:
+    replaced, restored = _open_registry(args).rollback()
+    return {"rolled_back": replaced, "champion": restored}
 
 
 def _add_feed(commands: argparse._SubParsersAction) -> None:
@@ -157,6 +249,21 @@ def _add_catalog(command: argparse.ArgumentParser) -> None:
 def _add_split_inputs(command: argparse.ArgumentParser) -> None:
     command.add_argument("--splits-dir", type=Path, required=True, help="Prepared split directory.")
     _add_catalog(command)
+
+
+def _add_store(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--store", type=Path, default=Path("runs/registry"),
+                         help="Folder for the run table and model versions (default: runs/registry).")
+
+
+def _open_registry(args: argparse.Namespace):
+    with _needs_extra("tracking", {"mlflow"}):
+        from recsys.lifecycle.registry import Registry
+    return Registry(args.store)
+
+
+def _say(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
 
 
 def _add_benchmark_paths(command: argparse.ArgumentParser) -> None:

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import subprocess
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,6 +21,20 @@ def source_fingerprints(*folders: str) -> dict[str, str]:
     """Hash the modules in the named `recsys` folders, to record which code made a run."""
     paths = sorted(path for folder in folders for path in (PACKAGE / folder).rglob("*.py"))
     return {path.relative_to(PACKAGE).as_posix(): fingerprint(path) for path in paths}
+
+
+def source_revision() -> dict[str, str | bool] | None:
+    """Return the Git commit of this code and whether it had uncommitted edits, or None outside a checkout."""
+    def git(*command: str) -> str:
+        return subprocess.run(("git", "-C", str(PACKAGE), *command), capture_output=True, text=True, check=True).stdout
+
+    try:
+        if not git("ls-files", "__init__.py"):
+            return None  # Installed inside some other project's checkout.
+        return {"commit": git("rev-parse", "HEAD").strip(),
+                "uncommitted_changes": bool(git("status", "--porcelain", "."))}
+    except (OSError, subprocess.CalledProcessError):
+        return None
 
 
 class InputFiles:

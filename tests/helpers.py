@@ -7,10 +7,10 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 
-def temporary_folder(test: unittest.TestCase) -> Path:
-    """Return a folder that is removed when the test ends."""
+def temporary_folder(test: unittest.TestCase | type[unittest.TestCase]) -> Path:
+    """Return a folder that is removed when the test, or the whole test class, ends."""
     temporary = tempfile.TemporaryDirectory()
-    test.addCleanup(temporary.cleanup)
+    (test.addClassCleanup if isinstance(test, type) else test.addCleanup)(temporary.cleanup)
     return Path(temporary.name)
 
 
