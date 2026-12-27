@@ -105,4 +105,5 @@ Select that kernel and choose **Run All**. The notebook reads the standard train
 
 ## Project documents
 
+- [Progress report](reports/progress_report/report.pdf) presents the approach and results so far, with charts. The LaTeX source and chart script are in the same folder.
 - [Agent instructions](AGENTS.md) define coding and experiment practices.

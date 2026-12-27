@@ -1,0 +1,365 @@
+% Rebuild: python make_figures.py, then run pdflatex report.tex twice in this folder.
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=26mm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,tabularx,array,graphicx,xcolor,microtype}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\ndcg}{\mathrm{nDCG@5}}
+\hypersetup{pdftitle={A Short-Video Recommender on KuaiRand-Pure: Progress Report},pdfauthor={Sean Yong}}
+
+\title{\textbf{A Short-Video Recommender on KuaiRand-Pure}\\[4pt]\large Progress report: data, baselines and first feed}
+\author{Sean Yong}
+\date{27 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent This project builds a reproducible, CPU-only short-video recommender on the public KuaiRand-Pure dataset. This report covers the work completed so far: a chronological data split, an exploratory analysis, two baselines and a local browser feed. Ranking videos by their training long-view count recovers 20.65\% of validation long views in the first 100 candidates (95\% interval 20.24--21.08\%). On logged impressions, a factorization machine improves the mean of GAUC and nDCG@5 from 0.5807 to 0.6015, a gain of 0.0207 (95\% interval 0.0184--0.0232) over smoothed popularity. All results are on validation data; both test sets remain sealed. The learned retrieval, pre-ranking and re-ranking stages have not been built. The report closes with the evidence behind the proposed retrieval design and the experiments that will test it.
+\end{abstract}
+
+\section{Introduction}
+
+A short-video recommender must choose a handful of videos from a large catalog for each request. Production systems do this in stages, each spending more computation on fewer candidates. This project follows the same structure:
+\[
+\text{retrieval} \;\rightarrow\; \text{pre-ranking} \;\rightarrow\; \text{ranking} \;\rightarrow\; \text{re-ranking}.
+\]
+The planned budget is up to 100 retrieved videos, 30 after pre-ranking and 10 displayed. A viewer may state interests or skip that step, and both routes must lead to a usable feed.
+
+The work completed so far establishes what later models have to beat. Table~\ref{tab:status} summarises the state of each phase.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Project status at commit \texttt{bd7fe71}.}
+\label{tab:status}
+\begin{tabularx}{\textwidth}{@{}l L l@{}}
+\toprule
+Phase & Scope & Status \\
+\midrule
+1 & Data splits, exploratory analysis, retrieval and ranking baselines & Complete \\
+2A & Optional interests and first browser feed & Demo runs; offline checks open \\
+2B & Candidate retrieval & Design proposed \\
+3A, 3B & Pre-ranking and fine ranking & Not started \\
+4 & Re-ranking & Not started \\
+5 & End-to-end serving and held-out evaluation & Not started \\
+6 & KuaiRand-27K scale experiment & Not started \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Data}
+
+\subsection{Dataset and split}
+
+KuaiRand~\cite{kuairand} contains logs from the Kuaishou app. The Pure version restricts them to a pool of 7{,}583 videos. It has two kinds of exposure: \emph{standard} impressions chosen by the production recommender, and \emph{randomized} impressions in which a video was inserted at random. The randomized log allows a later test of whether improvements hold when the production system did not choose what was shown.
+
+The data are split by date, so that every model is evaluated on days after its training period (Table~\ref{tab:splits}). A further 288{,}338 randomized impressions dated before the test window are excluded.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Chronological splits, all dates in 2022. The two test sets were counted when the split was made and have not been used since.}
+\label{tab:splits}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Split & Dates & Impressions & Users & Videos & Long views \\
+\midrule
+Standard train & 8--21 Apr & 1{,}141{,}112 & 26{,}210 & 7{,}538 & 384{,}121 \\
+Standard validation & 22--28 Apr & 124{,}909 & 22{,}377 & 5{,}951 & 39{,}132 \\
+Standard test (sealed) & 29 Apr--8 May & 170{,}588 & 23{,}875 & 5{,}982 & 53{,}471 \\
+Randomized test (sealed) & 29 Apr--8 May & 897{,}721 & 26{,}907 & 7{,}405 & 77{,}541 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Choice of target}
+
+The target is the dataset's \texttt{long\_view} label. It is documented as watching a video to the end if it lasts up to 18 seconds, and watching at least 18 seconds otherwise. Long views occur on 33.66\% of training impressions, far more often than likes (1.87\%) or the other actions in Figure~\ref{fig:signals}, so they give enough positive examples to train and evaluate on. Clicks are more common still (46.34\%), but the dataset counts either a click or an automatic valid play depending on the app surface, so they do not describe one behaviour. Likes are kept as a possible second training signal, because 32\% of liked impressions were not long views.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics{figures/signals.pdf}
+\caption{Share of the 1{,}141{,}112 training impressions that received each signal. Clicks (46.34\%) are omitted because their meaning varies by app surface.}
+\label{fig:signals}
+\end{figure}
+
+\subsection{Findings that shape the experiments}
+
+\textbf{Volume is far from constant.} Daily impressions peak early in the training period and then fall steeply, well before validation begins (Figure~\ref{fig:daily}). The median day has 58{,}892 impressions in training and 14{,}911 in validation. Counts over the whole training period are therefore dominated by its first week, which holds 78\% of the impressions. The overall long-view rate changes less, from 33.66\% to 31.33\%. The counts do not reveal the cause of either change.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/daily.pdf}
+\caption{Daily volume and long-view rate over the training and validation periods. No training rows are dated 8 April, although the configured window starts then.}
+\label{fig:daily}
+\end{figure}
+
+\textbf{Attention is concentrated.} The 100 most-watched videos hold 27.57\% of training long views, and the top 1{,}000 hold 74.2\% (Figure~\ref{fig:concentration}). The ranking also moves: only 52 of the top 100 are shared between the first and second halves of the training window.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics{figures/concentration.pdf}
+\caption{Cumulative share of training long views held by the most-watched videos.}
+\label{fig:concentration}
+\end{figure}
+
+\textbf{The label means different things at different lengths.} For videos over two minutes, 29.4\% of validation impressions are long views but only 4.8\% are completed. For videos of up to seven seconds the two rates nearly agree (Figure~\ref{fig:duration}). Ranking results are therefore reported by duration as well as overall.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics{figures/duration.pdf}
+\caption{Long-view and completion rates by video duration, on the 122{,}802 validation impressions with a positive logged duration.}
+\label{fig:duration}
+\end{figure}
+
+\textbf{The two clocks disagree on some rows.} The split uses the released event date. For 47 validation impressions, the separate millisecond timestamp falls at or before the last training timestamp. The baselines use no recency features, but the disagreement must be resolved before any model uses the order of recent views.
+
+\section{Retrieval baseline}\label{sec:retrieval}
+
+\subsection{Method}
+
+The baseline ranks videos by their number of training long views and returns the first 100 that are eligible at the time of the request. A video is eligible if it was uploaded on an earlier day or had already appeared in a standard impression. Ties go to the lower video ID.
+
+Each of the 39{,}132 validation long views is one query $q$ with one target video $v_q$. With $C_{100}(q)$ the returned candidates,
+\[
+\mathrm{Recall@100} = \frac{1}{|Q|}\sum_{q \in Q} \mathbf{1}\left[\,v_q \in C_{100}(q)\,\right].
+\]
+Intervals are 95\% percentile intervals from 2{,}000 bootstrap resamples of whole users, which respects the dependence between queries from the same user.
+
+\subsection{Results}
+
+Popularity finds 8{,}081 targets, a Recall@100 of \textbf{20.65\%} (95\% interval 20.24--21.08\%). All targets were eligible and every query received 100 candidates, so the misses come from the ordering and not from the eligibility filter.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/popularity_slices.pdf}
+\caption{Popularity Recall@100 by user history and by target-video exposure. $n$ is the number of validation long views in each group.}
+\label{fig:popslices}
+\end{figure}
+
+Figure~\ref{fig:popslices} shows where it succeeds and fails:
+\begin{itemize}
+\item \textbf{Popularity works best for users with no training history} (31.8\%, 95\% interval 27.8--35.6\%) and worst for the most active users (14.3\%). Personalisation has the most room to help where there is history to learn from.
+\item \textbf{Every hit is on a video with more than 100 training impressions.} Targets with less exposure are never recovered.
+\item \textbf{Most misses are still on well-exposed videos.} Videos with more than 100 training impressions account for 82.8\% of misses. Better matching of familiar videos to users therefore matters more on this dataset than promoting rarely shown ones.
+\end{itemize}
+
+Only seven validation targets had no training impressions at all. KuaiRand-Pure can therefore test recommendations for new \emph{users}, but not for new \emph{videos}.
+
+\section{Ranking baseline}
+
+\subsection{Method}
+
+Ranking is evaluated separately from retrieval, on the videos that users were actually shown. The model is a factorization machine~\cite{fm}, which predicts a long view from five categorical fields: user, video, creator, feed tab and duration decile. For the set of active categories $S$,
+\[
+\hat{y} = \sigma\Big(w_0 + \sum_{i \in S} w_i + \sum_{\substack{i,j \in S \\ i<j}} \mathbf{v}_i^{\top}\mathbf{v}_j\Big),
+\qquad \mathbf{v}_i \in \mathbb{R}^{16}.
+\]
+It has 40{,}260 categories, including one reserved slot per field for unseen values. Category vocabularies and duration boundaries come from training data alone. Training minimises log loss with Adam (learning rate $10^{-3}$, batch size 8{,}192, $L_2$ weight $10^{-6}$, seed 0), stopping after four epochs without improvement.
+
+The comparison is each video's training long-view rate, smoothed towards the global rate $\bar{y}$:
+\[
+s(v) = \frac{\mathrm{long\ views}(v) + 20\,\bar{y}}{\mathrm{impressions}(v) + 20}.
+\]
+
+Two metrics are used, and their mean selects the epoch:
+\begin{itemize}
+\item \textbf{GAUC} is the probability that a user's long-viewed impression scores above one they did not long-view. It is averaged over the 12{,}929 users with both outcomes, weighted by their number of positives.
+\item \textbf{nDCG@5} rewards placing long views in the first five positions. It is averaged over all 22{,}377 users, counting zero for users with no long view. This lowers its absolute value for every method.
+\end{itemize}
+
+\subsection{Results}
+
+The factorization machine improves on smoothed popularity on both metrics, and the intervals exclude zero (Table~\ref{tab:ranking}). It closely matches the published reference for the same task from TikTok TechJam 2026~\cite{techjam}, which suggests that the data preparation and metrics are implemented as intended. Training took 104 seconds on CPU.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Ranking results on all 124{,}909 standard validation impressions. Intervals are paired user-bootstrap intervals for the fixed checkpoint.}
+\label{tab:ranking}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Model & GAUC & nDCG@5 & Mean \\
+\midrule
+Smoothed popularity & 0.6387 & 0.5227 & 0.5807 \\
+Factorization machine & \textbf{0.6671} & \textbf{0.5358} & \textbf{0.6015} \\
+\midrule
+Difference & $+0.0284$ & $+0.0131$ & $+0.0207$ \\
+95\% interval & $[0.0249, 0.0319]$ & $[0.0113, 0.0149]$ & $[0.0184, 0.0232]$ \\
+\midrule
+Published TechJam reference & 0.6674 & 0.5357 & 0.6016 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Validation performance peaks at epoch 7 while the training loss keeps falling, which is the usual sign of overfitting (Figure~\ref{fig:training}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fm_training.pdf}
+\caption{Factorization machine training. The marked point is the selected epoch. The vertical axes of the two metric panels do not start at zero.}
+\label{fig:training}
+\end{figure}
+
+The gain is not uniform (Figure~\ref{fig:slices}). The GAUC gain is largest on videos over a minute long, and there is none on videos of up to 7 seconds or of 18--30 seconds. On feed tab 4, the factorization machine is slightly \emph{worse} on both metrics, across 7{,}877 impressions. No intervals were computed for individual slices, so small differences there should not be over-read. The gain for users absent from training comes from the other four fields, since their user ID maps to the reserved slot.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fm_slices.pdf}
+\caption{Factorization machine minus smoothed popularity, by validation slice; $n$ is impressions. Orange marks slices where the factorization machine is worse. Within a slice, both metrics use only that slice's impressions, so slice differences do not average to the overall one. The 2{,}107 impressions with zero logged duration are omitted from the duration rows.}
+\label{fig:slices}
+\end{figure}
+
+\section{Browser feed with optional interests}
+
+The first local feed runs in a browser (Figure~\ref{fig:demo}). A viewer can type an interest in English or Chinese, or skip straight to popular videos, then like or dismiss videos and edit interests at any time. The dataset contains no footage, so each video is shown as a text poster built from its caption.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[height=88mm]{figures/demo_start.png}\hspace{14mm}
+\includegraphics[height=88mm]{figures/demo_feed.png}
+\caption{The local demo at phone size. Left: the start screen with ``Basketball'' selected. Right: the first recommended video, with the reason it was chosen.}
+\label{fig:demo}
+\end{figure}
+
+\textbf{Topics.} Captions and category names come from the KuaiRand supplement~\cite{supplement} and were joined to all 7{,}583 videos. A reviewed list maps typed phrases to 68 topics, of which 36 are broad (Figure~\ref{fig:topics}). Only 49 videos have no topic. Unsupported phrases return no match instead of a guess.
+
+\textbf{Selection.} Each page of ten mixes videos from stated interests, topics the viewer has responded to, and overall popularity, using fixed slots. With no interests or activity, the result is the popularity ranking of Section~\ref{sec:retrieval}. \emph{The slot mix was set by hand and has not been evaluated, and the factorization machine is not connected.} The feed demonstrates the product behaviour and is not evidence of recommendation quality.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics{figures/topics.pdf}
+\caption{The 12 largest broad topics in the demo catalog.}
+\label{fig:topics}
+\end{figure}
+
+\textbf{Checks.} All 26 automated tests pass. Scripted browser checks recorded on 24 December covered 16 window sizes and 43 behaviours, and an accessibility scan of six page states reported no violations. Nobody has yet tested the page on a physical phone or with a screen reader.
+
+\section{Proposed retrieval design}
+
+This section describes a plan. None of it has been implemented.
+
+\subsection{Which candidate sources suit this dataset}
+
+Large systems merge candidates from several sources, or \emph{channels}. Table~\ref{tab:channels} assesses the common ones against the training data and validation targets.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Candidate channels considered for KuaiRand-Pure.}
+\label{tab:channels}
+\begin{tabularx}{\textwidth}{@{}l l L@{}}
+\toprule
+Channel & Decision & Evidence \\
+\midrule
+Popularity & Built & 20.65\% Recall@100; the only source for a user with no history or interests \\
+Topic and content & Include & Topics for all but 49 videos \\
+Item-to-item filtering & Include & Median of 11 training long views among the 24{,}881 users with any \\
+Two-tower model & Test & Used for retrieval in industry; benefit at this scale is uncertain \\
+Followed creators & Exclude & 1{,}149 follow events; reaches 1 of 39{,}132 targets \\
+Same creator & Exclude & 5{,}661 of 6{,}510 creators have one video; reaches at most 356 targets (0.9\%) the user had not already been shown \\
+Social, location & Exclude & No friend graph or location field \\
+Exploration & Defer & Hard to assess from logged data \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Item-to-item filtering recommends videos watched by the same people as the videos a user has already watched. Figure~\ref{fig:history} shows that most validation long views come from users with enough history for it: 69\% have more than ten training long views, and only 3.4\% have none.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics{figures/history.pdf}
+\caption{Validation long views grouped by how many long views the same user had in training.}
+\label{fig:history}
+\end{figure}
+
+\subsection{Two-tower models at two stages}
+
+A two-tower model encodes the user and the video separately and scores them with a dot product. Published systems use it for both retrieval and pre-ranking, including Instagram Explore~\cite{instagram} and Taobao Search~\cite{taobao,asmol}. The two stages need different training, however. Facebook's search team found that training a retrieval model on results that were shown but not clicked, instead of on random negatives, reduced recall by an absolute 55\% for their people-search model~\cite{ebr}.
+
+The proposal is therefore one shared implementation with a separately trained model for each stage. Reusing a single trained model has a further drawback. If its own retrieval already returned its highest-scoring videos, cutting the merged pool by the same score returns mostly those videos again and discards what the other channels contributed.
+
+A plain two-tower model cannot use features that depend on the user and video together. This was one reason Alibaba replaced its vector-product pre-ranker, and it reported a 6.5\% increase in revenue per thousand impressions~\cite{cold}. It is best treated as a first pre-ranker.
+
+The two-tower model may not improve retrieval here. Reproducibility studies have found that well-tuned simple methods often match or beat neural recommenders on public datasets~\cite{troubling,ials}.
+
+\subsection{Evaluation plan}
+
+Channels will be added one at a time, always returning 100 candidates in total so that recall cannot rise simply because more videos were fetched:
+
+\begin{center}\small
+\begin{tabular}{@{}cl@{}}
+\toprule
+Run & Channels \\
+\midrule
+1 & Popularity (20.65\%) \\
+2 & Popularity + item-to-item filtering \\
+3 & Popularity + item-to-item filtering + topic and content \\
+4 & Popularity + item-to-item filtering + topic and content + two-tower \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Because the order of addition affects which channel gets the credit, each channel will also be scored alone and removed in turn from the full set. The share of candidates given to each channel will be tuned on the last days of the training period, and validation will be used only to compare the results. A channel stays if its gain has a paired user-bootstrap interval above zero.
+
+\section{Limitations}
+
+\begin{itemize}
+\item \textbf{Validation only.} The ranking epoch was chosen on the same data used to report it, which favours the factorization machine slightly. Held-out results will come from the sealed test sets.
+\item \textbf{One seed.} The intervals reflect variation between users, not between training runs.
+\item \textbf{Logged feedback.} A video the user was never shown has no label. Recall measures recovery of long views that the production system made possible, and cannot establish an effect on live users.
+\item \textbf{Two separate evaluations.} Recall@100 covers the whole catalog and the ranking metrics cover only shown videos. The two are not comparable, and the pipeline has not been evaluated end to end.
+\item \textbf{Repeated rows.} The logs contain rows that are identical in every field. They are kept, since their meaning is unclear. Removing them from validation changes popularity recall from 20.65\% to 20.73\%.
+\end{itemize}
+
+\section{Next steps}
+
+\begin{enumerate}
+\item Build the channel comparison tool together with item-to-item filtering, then add content and two-tower retrieval.
+\item Test whether stated interests help new viewers, by simulating interests from each user's earlier activity.
+\item Measure topic matching on a hand-labelled set of English and Chinese phrases.
+\item Resolve the timestamp disagreement before using the order of recent views.
+\item Train the pre-ranker and fine ranker, then evaluate the frozen pipeline once on both test sets.
+\end{enumerate}
+
+\appendix
+\section{Reproducibility}
+
+The commands for each run are in the repository's \texttt{README.md}. Table~\ref{tab:runs} links each result to its saved run. Both runs record SHA-256 checksums of their inputs, and the chart script checks them before drawing anything. The figures and slice counts are regenerated with \texttt{reports/progress\_report/make\_figures.py}, which does not open the test files.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Runs behind the reported results.}
+\label{tab:runs}
+\begin{tabularx}{\textwidth}{@{}l l L@{}}
+\toprule
+Result & Code & Saved run \\
+\midrule
+Data splits & \texttt{862845a} & \texttt{data/processed/kuairand-pure-v1} \\
+Popularity retrieval & \texttt{2e665ee} & \texttt{runs/popularity-pure-v1} \\
+Exploratory analysis & \texttt{5eb79b6} & \texttt{notebooks/kuairand\_pure\_eda.ipynb} \\
+Ranking baseline & \texttt{c91ecf4} & \texttt{runs/ranking-pure-v1} \\
+Browser feed & \texttt{bd7fe71} & \texttt{runs/demo-v2}. The screenshots also show the home button added in the next change. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{thebibliography}{99}\small\raggedright
+\bibitem{kuairand} C.~Gao et al. KuaiRand: An Unbiased Sequential Recommendation Dataset with Randomly Exposed Videos. CIKM, 2022. \href{https://arxiv.org/abs/2208.08696}{arXiv:2208.08696}. Data: \url{https://zenodo.org/records/10439422}.
+\bibitem{supplement} KuaiRand supplementary captions and categories. \url{https://zenodo.org/records/18159199}.
+\bibitem{fm} S.~Rendle. Factorization Machines. ICDM, 2010.
+\bibitem{techjam} TikTok TechJam 2026 problem statement, mirrored on GitHub. \url{https://github.com/TimSeah/TikTokTechJam2026}.
+\bibitem{instagram} Meta Engineering. Scaling the Instagram Explore Recommendations System. 2023. \url{https://engineering.fb.com/2023/08/09/ml-applications/scaling-instagram-explore-recommendations-system/}.
+\bibitem{taobao} S.~Li et al. Embedding-based Product Retrieval in Taobao Search. 2021. \href{https://arxiv.org/abs/2106.09297}{arXiv:2106.09297}.
+\bibitem{asmol} Z.~Zhang et al. Rethinking the Role of Pre-ranking in Large-scale E-Commerce Searching System. 2023. \href{https://arxiv.org/abs/2305.13647}{arXiv:2305.13647}.
+\bibitem{ebr} J.-T.~Huang et al. Embedding-based Retrieval in Facebook Search. KDD, 2020. \href{https://arxiv.org/abs/2006.11632}{arXiv:2006.11632}.
+\bibitem{cold} Z.~Wang et al. COLD: Towards the Next Generation of Pre-Ranking System. 2020. \href{https://arxiv.org/abs/2007.16122}{arXiv:2007.16122}.
+\bibitem{troubling} M.~Ferrari Dacrema et al. A Troubling Analysis of Reproducibility and Progress in Recommender Systems Research. ACM TOIS, 2021. \href{https://arxiv.org/abs/1911.07698}{arXiv:1911.07698}.
+\bibitem{ials} S.~Rendle et al. Revisiting the Performance of iALS on Item Recommendation Benchmarks. 2021. \href{https://arxiv.org/abs/2110.14037}{arXiv:2110.14037}.
+\end{thebibliography}
+
+\end{document}
