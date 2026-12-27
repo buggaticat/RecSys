@@ -4,8 +4,9 @@ import csv
 import hashlib
 import json
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -14,13 +15,17 @@ import numpy as np
 
 from recsys.data import WINDOWS
 from recsys.retrieval.channels import Channel, Popularity, retrieve
+from recsys.retrieval.content import Content, read_topics, topic_vectors
+from recsys.retrieval.itemcf import ItemCF
 from recsys.retrieval.log import (
     TRAIN, VALIDATION, History, Log, Requests, day_before, long_view_requests, read_log,
 )
 from recsys.retrieval.merge import merge, tune_quotas
 from recsys.retrieval.metrics import UserBootstrap, paired_report, recall_report
+from recsys.retrieval.two_tower import TwoTower, training_requests
 
-CHANNELS = ("popularity",)
+CHANNELS = ("popularity", "itemcf", "content", "two_tower")
+MAX_EPOCHS = 8
 HISTORY_BINS = ((0, 0), (1, 4), (5, 19), (20, None))
 EXPOSURE_BINS = ((0, 100), (101, 1000), (1001, None))
 Say = Callable[[str], None]
@@ -37,10 +42,13 @@ class RetrievalConfig:
 
 @dataclass(frozen=True)
 class ChannelSpec:
-    """How to fit a channel, and the settings to choose between on the tuning days."""
+    """How to fit a channel, and the fitted settings to choose between on the tuning days.
+
+    `trials` yields channels one at a time and may reuse the previous one, so score each before the next.
+    """
 
     fit: Callable[..., Channel]
-    grid: tuple[dict, ...] = ({},)
+    trials: Callable[[Log, np.ndarray], Iterator[tuple[dict, Channel]]]
 
 
 class Period:
@@ -87,8 +95,6 @@ def run_ladder(
     Returns the report, each run's validation hits, the full set's pool, and the requests.
     """
     ladder = tuple(specs)
-    if ladder[0] != "popularity":
-        raise ValueError("The first channel must be popularity.")
     if config.k > log.items:
         raise ValueError("k is larger than the catalog.")
     tuning, validation = periods(log, config)
@@ -100,8 +106,9 @@ def run_ladder(
     for name, spec in specs.items():
         trials = []
         best = -1.0
-        for settings in spec.grid:
-            found = tuning.retrieve(spec.fit(log, tuning.fit_rows, **settings), long_views, shown)
+        for settings, channel in spec.trials(log, tuning.fit_rows):
+            found = tuning.retrieve(channel, long_views, shown)
+            del channel  # Free it before the next one is fitted.
             recall = float(tuning.hits(found).mean())
             trials.append({"settings": settings, "tuning_recall": recall})
             say(f"{name} {settings}: tuning recall {recall:.4f}")
@@ -110,6 +117,7 @@ def run_ladder(
         channel = spec.fit(log, validation.fit_rows, **chosen)
         final[name] = validation.retrieve(channel, long_views, shown)
         frozen[name] = validation.retrieve(channel, training_long_views, shown)
+        del channel
         channels[name] = {"chosen": chosen, "trials": trials}
 
     requests = validation.requests
@@ -180,16 +188,43 @@ def _slices(values: np.ndarray, bins: tuple, steps: list[str], hits: dict, boots
     return report
 
 
-def channel_specs(names: Sequence[str]) -> dict[str, ChannelSpec]:
-    """Return the requested channels in ladder order."""
-    available = {"popularity": ChannelSpec(Popularity)}
-    if not names or len(set(names)) != len(names) or not set(names) <= set(available):
-        raise ValueError(f"Choose distinct channels from: {', '.join(available)}.")
+def _grid(fit: Callable[..., Channel], *choices: dict) -> ChannelSpec:
+    def trials(log: Log, fit_rows: np.ndarray) -> Iterator[tuple[dict, Channel]]:
+        for settings in choices:
+            yield settings, fit(log, fit_rows, **settings)
+
+    return ChannelSpec(fit, trials)
+
+
+def _two_tower(topics: dict[int, dict[str, float]], seed: int, max_epochs: int) -> ChannelSpec:
+    def trials(log: Log, fit_rows: np.ndarray, count: int = max_epochs) -> Iterator[tuple[dict, Channel]]:
+        model = TwoTower(log, fit_rows, topic_vectors(log.video_ids, topics), seed=seed)
+        requests, history = training_requests(log, fit_rows)
+        for epoch, _ in enumerate(model.train(requests, history, count), start=1):
+            yield {"epochs": epoch}, model
+
+    def fit(log: Log, fit_rows: np.ndarray, epochs: int) -> Channel:
+        *_, (_, model) = trials(log, fit_rows, epochs)
+        return model
+
+    return ChannelSpec(fit, trials)
+
+
+def channel_specs(
+    names: Sequence[str], topics: dict[int, dict[str, float]], seed: int, max_epochs: int = MAX_EPOCHS
+) -> dict[str, ChannelSpec]:
+    """Return the requested channels in the order they will be added."""
+    available = {
+        "popularity": _grid(Popularity, {}),
+        "itemcf": _grid(ItemCF, *({"target_power": power} for power in (0.4, 0.5, 0.6))),
+        "content": _grid(partial(Content, topics=topics), *({"popularity_power": power} for power in (0.0, 0.5, 1.0))),
+        "two_tower": _two_tower(topics, seed, max_epochs),
+    }
     return {name: available[name] for name in names}
 
 
 def benchmark_retrieval(
-    splits_dir: Path, catalog_path: Path, output_dir: Path, names: Sequence[str] = CHANNELS,
+    splits_dir: Path, catalog_path: Path, metadata_dir: Path, output_dir: Path, names: Sequence[str] = CHANNELS,
     config: RetrievalConfig = RetrievalConfig(), say: Say = lambda message: None,
 ) -> dict:
     """Run the channel comparison on standard validation and publish a replayable report."""
@@ -199,11 +234,13 @@ def benchmark_retrieval(
         raise ValueError("Invalid retrieval configuration.")
     if config.k % config.quota_step:
         raise ValueError("The quota step must divide k.")
+    if not names or len(set(names)) != len(names) or not set(names) <= set(CHANNELS) or names[0] != "popularity":
+        raise ValueError(f"Choose distinct channels, popularity first, from: {', '.join(CHANNELS)}.")
     started = perf_counter()
-    specs = channel_specs(names)
     paths = {TRAIN: splits_dir / f"{TRAIN}.csv", VALIDATION: splits_dir / f"{VALIDATION}.csv",
-             "video_catalog": catalog_path}
+             "video_catalog": catalog_path, "video_topics": metadata_dir / "video_text.csv"}
     inputs = {name: {"file": path.name, "sha256": _fingerprint(path)} for name, path in paths.items()}
+    specs = channel_specs(names, read_topics(catalog_path, metadata_dir), config.seed)
     log = read_log(splits_dir, catalog_path)
     say(f"Read {len(log.user):,} standard impressions")
     result, hits, (pool, source), requests = run_ladder(log, specs, config, say)

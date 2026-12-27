@@ -33,6 +33,24 @@ class Popularity:
         return np.broadcast_to(-self.rank.astype(np.float64), (len(requests), len(self.rank)))
 
 
+def recent_long_views(
+    requests: Requests, history: History, recent: int, half_life: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the distinct videos in the requests' histories and a (request, video) weight matrix.
+
+    The latest long view weighs 1, and the weight halves every `half_life` views further back.
+    """
+    start, stop = history.before(requests, last=recent)
+    owner, offset = expand(start, stop)
+    viewed = history.item[offset]
+    present = np.bincount(viewed) > 0
+    watched = np.flatnonzero(present)
+    column = (np.cumsum(present) - 1)[viewed]
+    weights = np.zeros((len(requests), len(watched)), dtype=np.float32)
+    np.add.at(weights, (owner, column), 0.5 ** ((stop[owner] - 1 - offset) / half_life))
+    return watched, weights
+
+
 def retrieve(
     channel: Channel, requests: Requests, log: Log, history: History, tie_rank: np.ndarray,
     k: int, shown: History | None = None,

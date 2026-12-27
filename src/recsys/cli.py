@@ -45,6 +45,7 @@ def main() -> None:
     )
     retrieval.add_argument("--splits-dir", type=Path, required=True, help="Prepared split directory.")
     retrieval.add_argument("--catalog", type=Path, required=True, help="Pure video basic metadata CSV.")
+    retrieval.add_argument("--metadata-dir", type=Path, required=True, help="Output directory of fetch-metadata.")
     retrieval.add_argument("--output-dir", type=Path, required=True, help="New directory for results.")
     retrieval.add_argument("--channels", nargs="+", metavar="NAME",
                            help="Channels in the order to add them, popularity first (default: all).")
@@ -125,7 +126,7 @@ def _benchmark_retrieval(args: argparse.Namespace) -> dict:
             raise
         raise ValueError("Install the ranking extra with python -m pip install -e .[ranking].") from exc
     report = benchmark_retrieval(
-        args.splits_dir, args.catalog, args.output_dir, args.channels or CHANNELS,
+        args.splits_dir, args.catalog, args.metadata_dir, args.output_dir, args.channels or CHANNELS,
         RetrievalConfig(seed=args.seed), say=lambda message: print(message, file=sys.stderr, flush=True),
     )
     return {key: report[key] for key in ("runs", "each_step", "lost_without", "elapsed_seconds")}

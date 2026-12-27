@@ -11,11 +11,14 @@ import numpy as np
 from recsys.catalog import eligible_video
 from recsys.data import Impression
 from recsys.popularity import benchmark_popularity
-from recsys.retrieval.benchmark import RetrievalConfig, benchmark_retrieval, channel_sets
+from recsys.retrieval.benchmark import CHANNELS, RetrievalConfig, benchmark_retrieval, channel_sets
 from recsys.retrieval.channels import Popularity, retrieve
+from recsys.retrieval.content import Content, read_topics
+from recsys.retrieval.itemcf import ItemCF
 from recsys.retrieval.log import History, build_log, long_view_requests
 from recsys.retrieval.merge import count_hits, merge, quota_grid, tune_quotas
 from recsys.retrieval.metrics import UserBootstrap, paired_report
+from recsys.retrieval.two_tower import TwoTower, training_requests
 
 
 def make_log(rows: list[tuple[int, int, int, int, int]], catalog: dict[int, int | None]):
@@ -74,6 +77,69 @@ class RetrieveTest(unittest.TestCase):
             self.assertEqual((found >= 0).sum(), len(expected))
 
 
+class ChannelTest(unittest.TestCase):
+    def setUp(self) -> None:
+        # Users 1-3 link videos 0 and 1. User 4 links 2 and 3. User 5 has watched only video 0.
+        rows = [(1, 0), (1, 1), (2, 0), (2, 1), (3, 0), (3, 1), (4, 2), (4, 3), (5, 0)]
+        self.catalog = {video: 20220401 for video in range(6)}
+        self.log = make_log(
+            [(user, video, 20220410, 1 + i, 1) for i, (user, video) in enumerate(rows)]
+            + [(5, 1, 20220411, 1, 1), (6, 1, 20220411, 2, 1)], self.catalog)
+        self.fit = self.log.window(0, 20220410)
+        self.requests = long_view_requests(self.log, self.log.window(20220411, 20220411))
+        self.history = History(self.log, self.log.long_view)
+
+    def test_itemcf_matches_a_hand_worked_similarity_and_needs_history(self) -> None:
+        channel = ItemCF(self.log, self.fit, target_power=0.5)
+        # Three shared viewers, each with two videos, over sqrt(4 viewers * 3 viewers).
+        expected = 3 / np.log2(3) / np.sqrt(4 * 3)
+        self.assertAlmostEqual(float(channel.similarity[0, 1]), expected, places=6)
+        self.assertEqual(float(channel.similarity[0, 0]), 0.0)
+        self.assertEqual(float(channel.similarity[0, 2]), 0.0)
+        scores = channel.score(self.requests, self.history)
+        self.assertAlmostEqual(scores[0, 1], expected, places=6)
+        self.assertEqual(np.isfinite(scores).sum(axis=1).tolist(), [1, 0])
+
+    def test_content_recommends_the_watched_topic_only(self) -> None:
+        topics = {0: {"a": 1.0}, 1: {"a": 1.0}, 2: {"b": 1.0}, 3: {"b": 1.0}, 4: {"a": 0.5, "b": 0.5}, 5: {}}
+        channel = Content(self.log, self.fit, topics, popularity_power=0.0)
+        scores = channel.score(self.requests, self.history)
+        self.assertAlmostEqual(scores[0, 0], 1.0, places=6)
+        self.assertAlmostEqual(scores[0, 4], 1 / np.sqrt(2), places=6)
+        self.assertFalse(np.isfinite(scores[0, [2, 3, 5]]).any())
+        self.assertFalse(np.isfinite(scores[1]).any())
+
+    def test_two_tower_gradients_match_finite_differences(self) -> None:
+        rng = np.random.default_rng(0)
+        model = TwoTower(self.log, self.fit, rng.random((6, 3)).astype(np.float32), size=4)
+        model.weights = {name: value + rng.normal(0, 0.3, value.shape) for name, value in model.weights.items()}
+        requests, history = training_requests(self.log, self.fit)
+        gradients = model.gradients(requests, history)[1]
+        for name, weights in model.weights.items():
+            for index in np.ndindex(weights.shape):
+                with self.subTest(name=name, index=index):
+                    original, losses = weights[index], []
+                    for shift in (1e-5, -1e-5):
+                        weights[index] = original + shift
+                        losses.append(model.gradients(requests, history)[0])
+                    weights[index] = original
+                    self.assertAlmostEqual((losses[0] - losses[1]) / 2e-5, gradients[name][index], places=6)
+
+    def test_two_tower_starts_at_popularity_and_repeats_from_its_seed(self) -> None:
+        vectors = np.zeros((6, 1), dtype=np.float32)
+        requests, history = training_requests(self.log, self.fit)
+        runs = []
+        for _ in range(2):
+            model = TwoTower(self.log, self.fit, vectors, size=4, seed=1)
+            before = model.score(self.requests, self.history)
+            losses = list(model.train(requests, history, epochs=20, batch=4, rate=0.05))
+            self.assertLess(losses[-1], losses[0])
+            runs.append(model.score(self.requests, self.history))
+        # User 6 has no history, so the untrained score is the log share of long views.
+        self.assertEqual(np.argsort(-before[1], kind="stable")[:2].tolist(), [0, 1])
+        np.testing.assert_array_equal(runs[0], runs[1])
+
+
 class MergeTest(unittest.TestCase):
     def test_duplicates_do_not_use_quota_and_popularity_fills_short_lists(self) -> None:
         personal = np.array([[5, 6, 7, 8], [9, -1, -1, -1]])
@@ -117,7 +183,9 @@ class BenchmarkTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.catalog = self.root / "catalog.csv"
-        self.write(self.catalog, ("video_id", "upload_dt"), [(video, "2022-04-01") for video in range(12)])
+        self.write(self.catalog, ("video_id", "upload_dt", "tag"),
+                   [(video, "2022-04-01", "1,2" if video else "") for video in range(12)])
+        self.write_topics(range(12))
         rng = np.random.default_rng(3)
         # Even users watch even videos, so earlier long views predict later ones.
         self.write_split("standard_train", [
@@ -138,20 +206,52 @@ class BenchmarkTest(unittest.TestCase):
                    ("impression_id", "user_id", "video_id", "date", "time_ms", "long_view", "is_rand"),
                    [(f"{split}:{i}", *row) for i, row in enumerate(rows)])
 
-    def test_first_run_reproduces_the_popularity_benchmark(self) -> None:
+    def write_topics(self, videos: range) -> None:
+        levels = [f"category_{level}{suffix}" for suffix in ("", "_prob") for level in range(1, 5)]
+        self.write(self.root / "video_text.csv", ("video_id", *levels),
+                   [(video, ("even", "odd")[video % 2], "", "", "", 0.9, "", "", "") for video in videos])
+
+    def run_benchmark(self, names: tuple[str, ...], output: str = "run") -> dict:
         config = RetrievalConfig(k=4, quota_step=1, replicates=50)
-        report = benchmark_retrieval(self.root, self.catalog, self.root / "run", ("popularity",), config)
+        return benchmark_retrieval(self.root, self.catalog, self.root, self.root / output, names, config)
+
+    def test_all_channels_beat_popularity_when_taste_is_learnable(self) -> None:
+        report = self.run_benchmark(CHANNELS)
+        runs = report["runs"]
+        for name in ("itemcf", "content", "two_tower"):
+            self.assertGreater(runs[name]["recall"], runs["popularity"]["recall"], name)
+        full = runs[" + ".join(CHANNELS)]
+        self.assertEqual((sum(full["quotas"].values()), full["mean_pool_size"]), (4, 4.0))
+        self.assertEqual(set(report["lost_without"]), set(CHANNELS))
+        self.assertEqual(report["slices"]["earlier_long_views"]["0"]["requests"], 2)
+        with (self.root / "run" / "validation_hits.csv").open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(sum(int(row["itemcf"]) for row in rows), runs["itemcf"]["hits"])
+        with np.load(self.root / "run" / "validation_pool.npz") as saved:
+            self.assertEqual(saved["impression_id"].astype(str).tolist(), [row["impression_id"] for row in rows])
+            targets = np.array([int(row["target_video_id"]) for row in rows])
+            self.assertEqual(int((saved["video_id"] == targets[:, None]).sum()), full["hits"])
+
+    def test_rejects_metadata_that_misses_catalog_videos(self) -> None:
+        self.assertEqual(read_topics(self.catalog, self.root)[1], {"tag:1": 1.0, "tag:2": 1.0, "category_1:odd": 0.9})
+        self.write_topics(range(11))
+        with self.assertRaisesRegex(ValueError, "covers 11 of 12"):
+            self.run_benchmark(CHANNELS)
+        self.assertFalse((self.root / "run").exists())
+
+    def test_first_run_reproduces_the_popularity_benchmark(self) -> None:
+        report = self.run_benchmark(("popularity",))
         baseline = benchmark_popularity(self.root, self.catalog, self.root / "baseline", k=4)
         self.assertEqual(report["runs"]["popularity, repeats allowed"]["hits"], baseline["hits"])
         self.assertEqual(report["validation_requests"], baseline["positive_queries"])
         self.assertEqual(json.loads((self.root / "run" / "metrics.json").read_text(encoding="utf-8")), report)
         with self.assertRaises(FileExistsError):
-            benchmark_retrieval(self.root, self.catalog, self.root / "run", ("popularity",), config)
+            self.run_benchmark(("popularity",))
 
     def test_sets_cover_each_step_each_channel_alone_and_each_left_out(self) -> None:
         self.assertEqual(list(channel_sets(("a", "b", "c"))), ["a", "a + b", "a + b + c", "b", "c", "b + c", "a + c"])
         with self.assertRaisesRegex(ValueError, "Choose distinct channels"):
-            benchmark_retrieval(self.root, self.catalog, self.root / "run", ("popularity", "missing"))
+            self.run_benchmark(("popularity", "missing"))
         self.assertFalse((self.root / "run").exists())
 
 
