@@ -28,9 +28,9 @@ The package has one folder per recommendation stage, on top of shared folders th
 | `models` | The two-tower model with its training objectives, the factorization machine, and Adam |
 | `evaluation` | Recall with paired user bootstrap, GAUC, and nDCG@5 |
 | `data` | Splits, catalog eligibility, the impression log, user history, captions, and topics |
-| `artifacts.py`, `parallel.py` | Input fingerprints, all-or-nothing run folders, and the shared thread pool |
+| `config.py`, `artifacts.py`, `parallel.py` | Settings files, input fingerprints, all-or-nothing run folders, and the shared thread pool |
 
-Tests mirror these folders. Documents are in [`docs/`](docs/README.md).
+Tests mirror these folders. Settings files are in `configs/`; popularity uses one, and the other stages still set theirs in code. Documents are in [`docs/`](docs/README.md).
 
 **To add a retrieval channel,** subclass `Channel` in `retrieval/channels`, implement `fit` and `score`, and register it in `retrieval/benchmark.py`.
 
@@ -58,26 +58,23 @@ The command writes four CSVs and a `manifest.json` with input SHA-256 hashes and
 ## Run the popularity benchmark
 
 ```powershell
-.\.venv\Scripts\recsys.exe benchmark-popularity --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --output-dir runs/popularity-pure-v1
+.\.venv\Scripts\recsys.exe benchmark-popularity --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --config configs/popularity.yaml --output-dir runs/popularity-recent-v1
 ```
 
-Each standard-validation long view gives one query and one observed target. The scorer ranks catalog videos by training long-view count, breaking ties by ascending video ID. A video is eligible when its upload day precedes the query day or it appeared in a strictly earlier standard impression. Validation labels determine the targets and leave the popularity counts fixed.
+Popularity recommends the videos with the most long views in the last two days. Settings are in [`configs/popularity.yaml`](configs/popularity.yaml): copy the file, change a value, and pass the copy to `--config`.
 
-The run saves `popularity.csv`, one result for each validation target in `validation_predictions.csv`, and input checksums, candidate coverage, and Recall@100 in `metrics.json`. The report shows recall across all positive queries and among eligible targets. Use a new output directory for each run.
+- **Test.** Each long view in the validation week is one request. It is a hit if the watched video is among the 100 recommended.
+- **Count.** The count moves with time. Each request sees only strictly earlier long views, including those from earlier in the validation week. Ties go to the lower video ID.
+- **Availability.** A video can be recommended after its upload day or once it has appeared in a strictly earlier standard impression.
+- **Seen videos.** Videos already shown to that person are hidden by the filter that runs between retrieval and pre-ranking, and the next most popular ones take their place.
 
-The reference run on full Pure standard validation achieved **20.65% Recall@100** with 8,081 hits across 39,132 long-view impressions. All validation targets were eligible and every query received 100 candidates.
-
-Add `--hide-seen` to apply the hard filter that runs between retrieval and pre-ranking. It skips videos shown to the same user strictly before the query and reads further down the list to fill the pool. `metrics.json` reports how many videos each rule removed per query, how many targets were hidden, and recall at 100, 200, and 300 up to `--k`.
-
-```powershell
-.\.venv\Scripts\recsys.exe benchmark-popularity --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --k 300 --hide-seen --output-dir runs/popularity-pool300-hide-seen-v1
-```
-
-| Pool size | No filter | Seen videos hidden |
+| Count long views from | Repeats allowed | Seen videos hidden |
 | --- | ---: | ---: |
-| 100 | 20.65% | 21.65% |
-| 200 | 29.26% | 30.16% |
-| 300 | 35.99% | 37.22% |
+| All of training, then stop (earlier version) | 20.65% | 21.65% |
+| Every earlier day | 20.76% | 22.04% |
+| **Last 2 days** | 27.31% | **28.40%** |
+
+Recall@100 on 39,132 validation long views. Two days was chosen on April 19–21, where one and two days were nearly tied. The run saves `metrics.json` with its settings, one row per request in `validation_predictions.csv`, and the list as it stood when training ended in `popularity.csv`, which the feed uses. Use a new output directory for each run.
 
 ## Run the retrieval benchmark
 
@@ -100,7 +97,7 @@ This adds retrieval channels one at a time while always returning 100 videos, so
 | + Content | 36.66% | 0 | Content 0 |
 | + Two-tower | **40.11%** | +3.46 points (3.03 to 3.88) | Two-tower 60, ItemCF 40 |
 
-Popularity scores 20.65% when repeats are allowed. Both popularity numbers match `benchmark-popularity`, with and without `--hide-seen`.
+Popularity scores 20.65% when repeats are allowed. Popularity here still counts all of training and then stops, so these gains are measured against a weaker baseline than the current 28.40%. They need rerunning.
 
 The current plan pre-ranks a merged pool of 200–300 videos. These results are for 100, so quotas and gains still need measuring at 200 and 300.
 
@@ -123,10 +120,10 @@ These are offline results on videos that Kuaishou chose to show. In a check on t
 Run the popularity benchmark first, then use its existing output and the same catalog and split inputs.
 
 ```powershell
-.\.venv\Scripts\recsys.exe feed --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-pure-v1 --as-of 2022-04-22
+.\.venv\Scripts\recsys.exe feed --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-recent-v1 --as-of 2022-04-22
 ```
 
-The JSON response returns up to 10 video IDs and their training long-view counts. Ties go to the lower video ID. An earlier upload day or a prior training impression qualifies a video, and an explicit future upload date excludes it. The CLI interprets the supplied date as the start of the dataset's event day and checks that it follows the training window. If fewer videos qualify, the response includes the shortfall. It verifies the catalog and train file against the saved run and scans training once to establish earlier exposures. The result uses the offline KuaiRand catalog snapshot.
+The JSON response returns up to 10 video IDs and their long-view counts from the last two training days. Ties go to the lower video ID. An earlier upload day or a prior training impression qualifies a video, and an explicit future upload date excludes it. The CLI interprets the supplied date as the start of the dataset's event day and checks that it follows the training window. If fewer videos qualify, the response includes the shortfall. It verifies the catalog and train file against the saved run and scans training once to establish earlier exposures. The result uses the offline KuaiRand catalog snapshot.
 
 ## Run the browser demo
 
@@ -135,7 +132,7 @@ A local, TikTok-style vertical feed. A new viewer can type interests or skip, th
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[demo]"
 .\.venv\Scripts\recsys.exe fetch-metadata --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --output-dir data/raw/kuairand-supplement-pure
-.\.venv\Scripts\recsys.exe build-demo --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-pure-v1 --metadata-dir data/raw/kuairand-supplement-pure --as-of 2022-04-22 --output runs/demo-v1/bundle.json
+.\.venv\Scripts\recsys.exe build-demo --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-recent-v1 --metadata-dir data/raw/kuairand-supplement-pure --as-of 2022-04-22 --output runs/demo-v1/bundle.json
 .\.venv\Scripts\recsys.exe demo --bundle runs/demo-v1/bundle.json --database runs/demo-v1/sessions.sqlite
 ```
 
