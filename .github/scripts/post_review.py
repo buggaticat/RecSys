@@ -17,10 +17,11 @@ def is_ready(report: dict) -> bool:
     )
 
 
-def format_comment(report: dict | None, owner: str, head_sha: str, run_url: str) -> str:
+def format_comment(report: dict | None, owner: str, head_sha: str, run_url: str, problem: str = "") -> str:
     if report is None:
+        reason = f"Claude stopped with: `{problem}`. " if problem else ""
         return (
-            f"@{owner} **The review did not finish**, so this pull request has not been checked. "
+            f"@{owner} **The review did not finish**, so this pull request has not been checked. {reason}"
             f"See the [run log]({run_url})."
         )
     title = "Ready to merge" if is_ready(report) else "Not ready to merge"
@@ -44,7 +45,8 @@ def main() -> int:
     raw = os.environ["REPORT"]
     report = json.loads(raw) if raw else None
     comment = format_comment(
-        report, os.environ["GITHUB_REPOSITORY_OWNER"], os.environ["HEAD_SHA"], os.environ["RUN_URL"]
+        report, os.environ["GITHUB_REPOSITORY_OWNER"], os.environ["HEAD_SHA"], os.environ["RUN_URL"],
+        os.environ.get("PROBLEM", ""),
     )
     subprocess.run(
         ["gh", "pr", "comment", os.environ["PR_NUMBER"], "--repo", os.environ["GITHUB_REPOSITORY"],

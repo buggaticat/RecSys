@@ -23,6 +23,7 @@ jobs:
       issues: read
     outputs:
       report: ${{ steps.claude.outputs.structured_output }}
+      problem: ${{ steps.problem.outputs.text }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,6 +65,13 @@ jobs:
             --max-turns 80
             --allowedTools "Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(gh pr view:*),Bash(python -m unittest:*),Bash(recsys:*)"
             --json-schema '{"type":"object","additionalProperties":false,"required":["verdict","tests_passed","summary","checks","findings","not_checked"],"properties":{"verdict":{"enum":["ready","not_ready"]},"tests_passed":{"type":"boolean"},"summary":{"type":"string"},"checks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["command","result"],"properties":{"command":{"type":"string"},"result":{"type":"string"}}}},"findings":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["blocking","location","problem","suggestion"],"properties":{"blocking":{"type":"boolean"},"location":{"type":"string"},"problem":{"type":"string"},"suggestion":{"type":"string"}}}},"not_checked":{"type":"array","items":{"type":"string"}}}}'
+      # The action hides Claude's output. Show only the final error, such as a bad token or a usage limit.
+      - id: problem
+        if: ${{ failure() && steps.claude.conclusion == 'failure' }}
+        run: |
+          text=$(jq -r '[.[] | select(.type == "result" and .is_error) | .result // empty] | last // "" | gsub("[\r\n]+"; " ") | .[0:300]' "$RUNNER_TEMP/claude-execution-output.json")
+          echo "Claude stopped with: ${text:-no error message}"
+          echo "text=$text" >> "$GITHUB_OUTPUT"
 
   # Make this job the required check on main. It fails unless a review finished and found nothing blocking.
   verdict:
@@ -82,6 +90,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPORT: ${{ needs.review.outputs.report }}
+          PROBLEM: ${{ needs.review.outputs.problem }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
