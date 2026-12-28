@@ -8,12 +8,13 @@ From the repository root, with Python 3.11 or newer:
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[ranking,demo,test]"
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\recsys.exe --help
+.\.venv\Scripts\ruff.exe check .
 .\.venv\Scripts\python.exe -m unittest discover -s tests -t .
 ```
 
-The extras add NumPy for the learned models and FastAPI for the browser demo. The full test suite needs all three.
+The `dev` extra installs everything. For one part only, use `ranking` (NumPy for the learned models), `demo` (FastAPI for the browser page), or `tracking` (MLflow for model versions).
 
 ## Repository layout
 
@@ -22,6 +23,7 @@ The package has one folder per recommendation stage, on top of shared folders th
 | Folder in `src/recsys` | What it holds |
 | --- | --- |
 | `demo`, `serving` | The browser demo and the request-time feed |
+| `lifecycle` | Settings comparisons, model versions, release checks, promotion, and rollback for the ranker |
 | `retrieval` | Channels (`popularity`, `itemcf`, `content`, `two_tower`), exact search, quota merging, and the channel experiment |
 | `filtering` | Hard rules that hide videos between retrieval and pre-ranking |
 | `ranking` | Ranking features and the fine-ranking benchmark |
@@ -172,6 +174,48 @@ The seed-0 run trained on 1,141,112 impressions and scored all 124,909 validatio
 | Published TechJam validation reference | 0.6674 | 0.5357 | 0.6016 |
 
 The local model improved the mean by **0.0207**, with a **95% paired user-bootstrap interval of +0.0184 to +0.0232** for the fixed checkpoint on this validation set. Those intervals describe the observed validation population after epoch selection. The overall gain did not hold on every surface. Tab 4 had validation nDCG@5 of 0.5457 for the FM and 0.5467 for popularity across 7,877 impressions. The [run metrics](runs/ranking-pure-v1/metrics.json) contain all duration and surface slices. All 124,909 logits reproduced from the saved weights and encoder. [Published TechJam reference](https://github.com/TimSeah/TikTokTechJam2026/blob/main/docs/problem_statement.md#24-available-resources--data)
+## Compare, version, and promote rankers
+
+These commands cover the long-view ranker, the only model that saves its weights so far. Popularity and retrieval runs still save their own folders. The feed and demo do not use the ranker yet, so promoting one does not change what viewers see.
+
+```powershell
+$data = "--splits-dir", "data/processed/kuairand-pure-v1", "--catalog", "data/raw/kuairand-pure/video_features_basic_pure.csv"
+
+# 1. Compare the settings listed in a file, three at a time.
+.\.venv\Scripts\recsys.exe sweep --spec experiments/ranking.toml @data --output-dir runs/sweep-ranking-v1
+
+# 2. Train the chosen settings on all of training, check them, and save a numbered version.
+.\.venv\Scripts\recsys.exe retrain @data --factors 16 --learning-rate 0.001 --output-dir runs/ranking-pure-v3
+
+# 3. See the versions, make one the champion, or go back.
+.\.venv\Scripts\recsys.exe models
+.\.venv\Scripts\recsys.exe promote --model-version 2 @data
+.\.venv\Scripts\recsys.exe rollback
+```
+
+- **A run** is one training attempt. **A version** is a run worth keeping. **The champion** is the version in use, and rollback moves that label to the version before it.
+- **Settings are compared on the last three training days,** so validation does not pick the winner. List several seeds to see how much of a gap is luck. Running a sweep again skips finished variants.
+- **A version is promoted only if it passes four checks on validation:** the 95% interval for its gain over the champion is above zero, no group with at least 500 usable users is clearly worse, its saved weights reproduce its saved scores, and 30 candidates score within 20 ms at the 95th percentile. The first version is compared with smoothed popularity.
+- **Retraining is safe to repeat.** It first checks the data against the manifest, and does nothing if the same data, settings, and code already have a version.
+- **Each run records** its settings, seed, data hashes, code hashes, and Git commit.
+
+To browse every run and its training curve, start MLflow and open the printed address. The store in `runs/registry` stays on this computer.
+
+```powershell
+$env:MLFLOW_DISABLE_TELEMETRY = "true"  # MLflow reports usage by default.
+.\.venv\Scripts\mlflow.exe ui --backend-store-uri sqlite:///runs/registry/mlflow.db
+```
+
+## Automated checks on GitHub
+
+| Workflow | When it runs | What it does |
+| --- | --- | --- |
+| [CI](.github/workflows/ci.yml) | Every pull request and every push to `main` | Lints with Ruff, runs the tests on Linux and Windows, then builds the package and starts it from a clean install |
+| [Train](.github/workflows/train.yml) | When code that decides the ranker's weights reaches `main`, or by hand | Downloads KuaiRand-Pure, retrains, runs the checks against popularity, and saves the candidate for 30 days |
+| [Release](.github/workflows/release.yml) | When a tag such as `v0.2.0` is pushed | Repeats CI, then publishes the package it tested |
+
+The tests include a run on made-up data from raw logs to a promoted and rolled-back model. GitHub never promotes a model. To use a candidate it trained, download and unzip it, then run `recsys register --run-dir` with its folder, followed by `promote`. There is no scheduled retraining, because the dataset does not change.
+
 ## Explore KuaiRand-Pure
 
 Open [the executed notebook](notebooks/kuairand_pure_eda.ipynb) in VS Code or Jupyter to see the charts and aggregated results. The [EDA report](docs/reports/kuairand_pure_eda.md) explains the findings and the follow-up experiments they motivate.

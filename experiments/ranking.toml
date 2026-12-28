@@ -1,0 +1,11 @@
+# Settings to compare for the long-view ranker. Each combination is one run.
+# Scores come from the last training days, so validation stays out of the choice.
+tuning_days = 3
+
+[fixed]
+epochs = 40
+
+[grid]
+factors = [8, 16, 32]
+learning_rate = [0.001, 0.003]
+seed = [0, 1]

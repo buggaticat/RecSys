@@ -1,0 +1,75 @@
+# Continuous training: rebuild the ranker on real data when code that decides its weights changes.
+# It never promotes. Download the candidate, then run `recsys register` and `recsys promote`.
+name: Train
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/recsys/data/**
+      - src/recsys/evaluation/**
+      - src/recsys/models/**
+      - src/recsys/ranking/**
+  workflow_dispatch:
+    inputs:
+      factors:
+        description: Embedding size
+        default: "16"
+      learning_rate:
+        description: Learning rate
+        default: "0.001"
+      seed:
+        description: Training seed
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: train-${{ github.ref }}
+
+jobs:
+  ranker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -e ".[tracking]"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: KuaiRand-Pure.tar.gz
+          key: kuairand-pure-0820331067a3784d9691136f772b35a7
+      - name: Download and verify KuaiRand-Pure
+        run: |
+          test -f KuaiRand-Pure.tar.gz || curl --fail --location --retry 3 --output KuaiRand-Pure.tar.gz \
+            https://zenodo.org/records/10439422/files/KuaiRand-Pure.tar.gz
+          echo "0820331067a3784d9691136f772b35a7  KuaiRand-Pure.tar.gz" | md5sum --check
+          mkdir raw && tar -xzf KuaiRand-Pure.tar.gz -C raw
+          echo "RAW=$(dirname "$(find raw -name video_features_basic_pure.csv)")" >> "$GITHUB_ENV"
+      - run: recsys prepare-splits --raw-dir "$RAW" --output-dir splits
+      - name: Train and check
+        shell: bash # Stops when recsys fails, even though its output goes through tee.
+        env:
+          FACTORS: ${{ inputs.factors || '16' }}
+          LEARNING_RATE: ${{ inputs.learning_rate || '0.001' }}
+          SEED: ${{ inputs.seed || '0' }}
+        run: |
+          recsys retrain --splits-dir splits --catalog "$RAW/video_features_basic_pure.csv" \
+            --output-dir candidate --store registry \
+            --factors "$FACTORS" --learning-rate "$LEARNING_RATE" --seed "$SEED" | tee result.json
+          { echo '### Ranker compared with popularity'; echo '```json'; cat result.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ranker-${{ github.sha }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Fail if a check failed
+        run: python -c "import json, sys; sys.exit(not json.load(open('result.json'))['passed'])"

@@ -12,7 +12,7 @@ from recsys.data.splits import REQUIRED, ROW_ID, WINDOWS, parse_impression
 FIELDS = ("user_id", "video_id", "author_id", "tab", "duration_bucket")
 ROW_DTYPE = np.dtype([
     ("user_id", "i8"), ("video_id", "i8"), ("author_id", "i8"),
-    ("tab", "i8"), ("duration_ms", "f8"), ("long_view", "u1"),
+    ("tab", "i8"), ("duration_ms", "f8"), ("long_view", "u1"), ("event_day", "i4"),
 ])
 
 
@@ -69,7 +69,7 @@ def read_rows(path: Path, split: str, authors: dict[int, int]) -> tuple[np.ndarr
                 if tab < 0 or not math.isfinite(duration) or duration < 0:
                     raise ValueError(f"{path.name}:{line}: invalid tab or duration.")
                 yield (event.user_id, event.video_id, authors.get(event.video_id, -1),
-                       tab, duration, event.long_view)
+                       tab, duration, event.long_view, event.event_day)
 
     rows = np.fromiter(records(), dtype=ROW_DTYPE)
     if not len(rows):

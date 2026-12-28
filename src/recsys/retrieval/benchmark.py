@@ -10,7 +10,15 @@ from time import perf_counter
 
 import numpy as np
 
-from recsys.artifacts import InputFiles, fingerprint, publish_directory, require_new, source_fingerprints, write_json
+from recsys.artifacts import (
+    InputFiles,
+    fingerprint,
+    publish_directory,
+    require_new,
+    source_fingerprints,
+    source_revision,
+    write_json,
+)
 from recsys.data.log import read_log
 from recsys.data.splits import TRAIN, VALIDATION
 from recsys.data.topic_vectors import read_topics, topic_vectors
@@ -69,6 +77,7 @@ def benchmark_retrieval(
         "schema_version": 1, "dataset": "KuaiRand-Pure", "label": "long_view", "inputs": inputs.record,
         "training_split": TRAIN, "evaluation_split": VALIDATION, "rules": RULES, "config": asdict(config),
         "impressions_outside_catalog": int((log.item < 0).sum()), **result.report,
+        "source_revision": source_revision(),
         "environment": {"python": sys.version.split()[0], "numpy": np.__version__, "device": "cpu"},
         "implementation_sha256": source,
     }
