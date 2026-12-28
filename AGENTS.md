@@ -14,7 +14,7 @@
 - Place code with the stage that owns it. The planned boundaries are data and features, evaluation, retrieval, ranking, re-ranking, and serving. Add a module when its phase needs working code. Reuse feature transforms and score calculation across batch and serving.
 - Prefer small changes with clear inputs and outputs. Use type hints on interfaces and explicit names for time units, splits, and metrics. Pass paths, seeds, and settings explicitly. Keep Windows and CPU execution working.
 - Validate external files and schema at the boundary. Report failed joins, missing IDs, and dropped rows with counts. Preserve legitimate repeat impressions. When a run can fail partway, publish outputs only after validation and keep retries from silently mixing artifacts.
-- Keep raw data, virtual environments, checkpoints, and generated run outputs out of Git. Never commit the plan, journal, playbook, designs, or research notes either. They are local files listed in `.gitignore`. Use small fixtures where needed for reproducible checks.
+- Keep raw data, virtual environments, checkpoints, and generated run outputs out of Git. The plan, journal, playbook, designs, and research notes in `docs/` are public. Keep personal details out of them, including people's employment or résumé history, email addresses, paths containing a username, and chat or session IDs. Use small fixtures where needed for reproducible checks.
 - Verify through the normal CLI or API. For split boundaries, as-of joins, metrics, and artifact compatibility, add targeted regression checks as the behavior lands. Record the command used, the result, and consequential gaps. Use `recsys --help` as the scaffold smoke check.
 
 ## Code review and model promotion
