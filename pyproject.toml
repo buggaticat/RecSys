@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "A CPU-first short-video recommendation benchmark on KuaiRand."
 readme = "README.md"
 requires-python = ">=3.11"
+dependencies = ["pyyaml>=6.0"]
 
 [project.optional-dependencies]
 ranking = ["numpy>=1.26"]

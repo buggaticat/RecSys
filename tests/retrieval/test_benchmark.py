@@ -9,7 +9,7 @@ import numpy as np
 from recsys.data.topic_vectors import read_topics
 from recsys.retrieval.benchmark import CHANNELS, benchmark_retrieval
 from recsys.retrieval.experiment import RetrievalConfig, channel_sets
-from recsys.retrieval.popularity_baseline import benchmark_popularity
+from recsys.retrieval.popularity_baseline import PopularityConfig, benchmark_popularity
 from tests.helpers import temporary_folder, write_csv
 
 
@@ -67,10 +67,16 @@ class BenchmarkTest(unittest.TestCase):
             self.run_benchmark(CHANNELS)
         self.assertFalse((self.root / "run").exists())
 
-    def test_first_run_reproduces_the_popularity_benchmark(self) -> None:
+    def test_first_run_matches_the_saved_popularity_list(self) -> None:
         report = self.run_benchmark(("popularity",))
-        baseline = benchmark_popularity(self.root, self.catalog, self.root / "baseline", k=4)
-        self.assertEqual(report["runs"]["popularity, repeats allowed"]["hits"], baseline["hits"])
+        # The channel still counts all of training and then stops, like the list saved with this window.
+        all_days = PopularityConfig(window_days=None, pool_size=4, hide_seen=False)
+        baseline = benchmark_popularity(self.root, self.catalog, self.root / "baseline", all_days)
+        with (self.root / "baseline" / "popularity.csv").open(encoding="utf-8", newline="") as stream:
+            top = [row["video_id"] for row in csv.DictReader(stream)][:4]
+        with (self.root / "standard_validation.csv").open(encoding="utf-8", newline="") as stream:
+            hits = sum(row["video_id"] in top for row in csv.DictReader(stream))
+        self.assertEqual(report["runs"]["popularity, repeats allowed"]["hits"], hits)
         self.assertEqual(report["validation_requests"], baseline["positive_queries"])
         self.assertEqual(json.loads((self.root / "run" / "metrics.json").read_text(encoding="utf-8")), report)
         with self.assertRaises(FileExistsError):

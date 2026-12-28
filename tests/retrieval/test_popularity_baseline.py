@@ -3,8 +3,12 @@
 import csv
 import unittest
 
-from recsys.retrieval.popularity_baseline import benchmark_popularity
+from recsys.retrieval.popularity_baseline import PopularityConfig, benchmark_popularity
 from tests.helpers import temporary_folder, write_csv
+
+
+def settings(window_days: float | None = None, pool_size: int = 100, hide_seen: bool = False) -> PopularityConfig:
+    return PopularityConfig(window_days, pool_size, hide_seen)
 
 
 class PopularityTest(unittest.TestCase):
@@ -31,8 +35,8 @@ class PopularityTest(unittest.TestCase):
             [(f"{split}:{i}", 1, *row) for i, row in enumerate(rows, 1)],
         )
 
-    def test_scores_fixed_training_counts_with_point_in_time_eligibility(self) -> None:
-        result = benchmark_popularity(self.root, self.catalog, self.output, k=2)
+    def test_scores_every_earlier_long_view_with_point_in_time_eligibility(self) -> None:
+        result = benchmark_popularity(self.root, self.catalog, self.output, settings(pool_size=2))
         self.assertEqual(result["positive_queries"], 5)
         self.assertEqual(result["training_long_views"], 2)
         self.assertEqual(result["eligible_targets"], 3)
@@ -53,7 +57,7 @@ class PopularityTest(unittest.TestCase):
         self.assertEqual(rows[1:], [["1", "1"], ["2", "1"], ["3", "0"], ["4", "0"]])
 
     def test_hide_seen_skips_only_strictly_earlier_impressions(self) -> None:
-        result = benchmark_popularity(self.root, self.catalog, self.output, k=2, hide_seen=True)
+        result = benchmark_popularity(self.root, self.catalog, self.output, settings(pool_size=2, hide_seen=True))
         # Videos 1 and 3 were shown before their queries. Video 4 is first shown
         # by its own query, so it stays and moves up into the freed slots.
         self.assertEqual(result["targets_hidden_as_seen"], 2)
@@ -63,11 +67,11 @@ class PopularityTest(unittest.TestCase):
     def test_rejects_randomized_validation_without_output(self) -> None:
         self.write_split("standard_validation", [(1, 20220422, 1, 1, 1)])
         with self.assertRaisesRegex(ValueError, "is_rand"):
-            benchmark_popularity(self.root, self.catalog, self.output)
+            benchmark_popularity(self.root, self.catalog, self.output, settings())
         self.assertFalse(self.output.exists())
 
     def test_reports_undefined_eligible_recall(self) -> None:
         self.write_split("standard_validation", [(99, 20220422, 1, 1, 0)])
-        result = benchmark_popularity(self.root, self.catalog, self.output)
+        result = benchmark_popularity(self.root, self.catalog, self.output, settings())
         self.assertEqual(result["recall_at_k"], 0.0)
         self.assertIsNone(result["eligible_recall_at_k"])

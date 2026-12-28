@@ -10,9 +10,10 @@ from datetime import date
 from importlib.metadata import version
 from pathlib import Path
 
+from recsys.config import load_config
 from recsys.data.metadata import fetch_metadata
 from recsys.data.splits import prepare_splits
-from recsys.retrieval.popularity_baseline import benchmark_popularity
+from recsys.retrieval.popularity_baseline import PopularityConfig, benchmark_popularity
 from recsys.serving.feed import empty_profile_feed
 
 
@@ -50,13 +51,11 @@ def _add_prepare_splits(commands: argparse._SubParsersAction) -> None:
 
 def _add_benchmark_popularity(commands: argparse._SubParsersAction) -> None:
     command = commands.add_parser(
-        "benchmark-popularity", help="Score training-only popularity on standard validation.")
+        "benchmark-popularity", help="Score recent popularity on standard validation.")
     _add_benchmark_paths(command)
-    command.add_argument("--k", type=int, default=100, help="Number of candidates (default: 100).")
-    command.add_argument("--hide-seen", action="store_true",
-                         help="Skip videos shown to the same user before the query.")
+    command.add_argument("--config", type=Path, required=True, help="Settings file, such as configs/popularity.yaml.")
     command.set_defaults(run=lambda args: benchmark_popularity(
-        args.splits_dir, args.catalog, args.output_dir, args.k, args.hide_seen))
+        args.splits_dir, args.catalog, args.output_dir, load_config(args.config, PopularityConfig)))
 
 
 def _add_benchmark_retrieval(commands: argparse._SubParsersAction) -> None:

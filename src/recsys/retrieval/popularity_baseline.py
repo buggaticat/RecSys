@@ -1,26 +1,39 @@
-"""Evaluate an exact training-only popularity baseline."""
+"""Score recent popularity on standard validation, the baseline every other channel has to beat."""
 
 import csv
 from collections import Counter, defaultdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from recsys.artifacts import InputFiles, publish_directory, require_new, write_json
 from recsys.data.catalog import Timestamp, eligible_video, load_catalog
 from recsys.data.splits import TRAIN, VALIDATION, Impression, read_prepared_split
 from recsys.filtering.hard_filter import filter_candidates
+from recsys.retrieval.recent_popularity import RecentPopularity
 
 REPORT_K = (100, 200, 300)
 
 
-def benchmark_popularity(
-    splits_dir: Path, catalog_path: Path, output_dir: Path, k: int = 100, hide_seen: bool = False
-) -> dict:
-    """Fit on standard train and write a replayable standard-validation report.
+@dataclass(frozen=True)
+class PopularityConfig:
+    """Settings from `configs/popularity.yaml`, which explains each one."""
 
-    ``hide_seen`` skips videos shown to the same user strictly before the query.
+    window_days: float | None
+    pool_size: int
+    hide_seen: bool
+
+    def __post_init__(self) -> None:
+        if self.pool_size < 1:
+            raise ValueError("pool_size must be positive.")
+        if self.window_days is not None and self.window_days <= 0:
+            raise ValueError("window_days must be positive, or null for every earlier day.")
+
+
+def benchmark_popularity(splits_dir: Path, catalog_path: Path, output_dir: Path, config: PopularityConfig) -> dict:
+    """Recommend the most popular recent videos at each validation long view and publish a replayable report.
+
+    Counts keep moving during validation, but each request sees only strictly earlier long views.
     """
-    if k < 1:
-        raise ValueError("k must be positive.")
     require_new(output_dir)
 
     paths = {
@@ -31,17 +44,24 @@ def benchmark_popularity(
     inputs = InputFiles(paths)
 
     catalog = load_catalog(catalog_path)
-    counts: Counter[int] = Counter()
+    long_views: list[tuple[Timestamp, int]] = []
+    training_videos: set[int] = set()
+    training_end: Timestamp = (0, 0)
     first_seen: dict[int, Timestamp] = {}
     shown: defaultdict[int, dict[int, Timestamp]] = defaultdict(dict)
     train_rows = 0
     for train_rows, (_, event) in enumerate(read_prepared_split(paths[TRAIN], TRAIN), start=1):
-        counts[event.video_id] += event.long_view
+        timestamp = (event.event_day, event.time_ms)
+        training_end = max(training_end, timestamp)
+        training_videos.add(event.video_id)
+        if event.long_view:
+            long_views.append((timestamp, event.video_id))
         _observe(first_seen, event)
-        if hide_seen:
+        if config.hide_seen:
             _observe(shown[event.user_id], event)
     if not train_rows:
         raise ValueError("The standard training split is empty.")
+    training_long_views = len(long_views)
 
     queries: list[tuple[str, Impression]] = []
     validation_rows = 0
@@ -49,45 +69,42 @@ def benchmark_popularity(
         read_prepared_split(paths[VALIDATION], VALIDATION), start=1
     ):
         _observe(first_seen, event)
-        if hide_seen:
+        if config.hide_seen:
             _observe(shown[event.user_id], event)
         if event.long_view:
+            long_views.append(((event.event_day, event.time_ms), event.video_id))
             queries.append((impression_id, event))
     if not queries:
         raise ValueError("The standard validation split has no long-view queries.")
 
     with publish_directory(output_dir) as pending:
-        popularity_file = pending / "popularity.csv"
-        with popularity_file.open("w", encoding="utf-8", newline="") as stream:
+        popularity = RecentPopularity(catalog, long_views, config.window_days)
+        # The feed serves the list as it stood when training ended.
+        popularity.move_to((training_end[0], training_end[1] + 1))
+        with (pending / "popularity.csv").open("w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream)
             writer.writerow(("video_id", "training_long_views"))
-            for video_id in sorted(catalog, key=lambda video_id: (-counts[video_id], video_id)):
-                writer.writerow((video_id, counts[video_id]))
-
-        # Score the predictions using the persisted training-only item order.
-        with popularity_file.open(encoding="utf-8", newline="") as stream:
-            ranked_ids = [int(row["video_id"]) for row in csv.DictReader(stream)]
+            writer.writerows((video_id, popularity.counts[video_id]) for video_id in popularity.ranked())
         results = _evaluate(
-            queries, ranked_ids, catalog, first_seen, shown if hide_seen else None, counts, k,
-            pending / "validation_predictions.csv",
+            queries, popularity, catalog, first_seen, shown if config.hide_seen else None, training_videos,
+            config.pool_size, pending / "validation_predictions.csv",
         )
         inputs.check_unchanged()
         report = {
             "schema_version": 1,
             "dataset": "KuaiRand-Pure",
-            "baseline": "training_long_view_count",
-            "k": k,
+            "baseline": "recent_long_view_count",
+            "config": asdict(config),
             "training_split": TRAIN,
             "evaluation_split": VALIDATION,
             "eligibility": "catalog member with earlier upload day or strictly earlier standard impression",
-            "hide_seen": hide_seen,
             "tie_break": "ascending video_id",
             "inputs": inputs.record,
             "training_rows": train_rows,
             "validation_rows": validation_rows,
             "catalog_items": len(catalog),
             "catalog_items_without_upload_date": sum(day is None for day in catalog.values()),
-            "training_long_views": counts.total(),
+            "training_long_views": training_long_views,
             **results,
         }
         write_json(pending / "metrics.json", report)
@@ -100,46 +117,50 @@ def _observe(first_seen: dict[int, Timestamp], event: Impression) -> None:
 
 
 def _evaluate(
-    queries: list[tuple[str, Impression]], ranked_ids: list[int],
+    queries: list[tuple[str, Impression]], popularity: RecentPopularity,
     catalog: dict[int, int | None], first_seen: dict[int, Timestamp],
-    shown: dict[int, dict[int, Timestamp]] | None, training_counts: Counter[int], k: int, predictions_path: Path,
+    shown: dict[int, dict[int, Timestamp]] | None, training_videos: set[int], k: int,
+    predictions_path: Path,
 ) -> dict:
     hits = eligible_targets = missing_catalog = cold_targets = cold_hits = 0
     full_lists = candidate_total = seen_targets = 0
     removed: Counter[str] = Counter()
     hits_at: Counter[int] = Counter()
+    rows: dict[int, tuple] = {}
+    # Popularity moves forward in time, so visit the requests in time order and save them in source order.
+    for index in sorted(range(len(queries)), key=lambda i: (queries[i][1].event_day, queries[i][1].time_ms)):
+        impression_id, event = queries[index]
+        timestamp = (event.event_day, event.time_ms)
+        target = event.video_id
+        popularity.move_to(timestamp)
+        rules = {"unavailable": lambda video_id: not eligible_video(video_id, timestamp, catalog, first_seen)}
+        if shown is not None:
+            viewed = shown[event.user_id]
+            rules["seen"] = lambda video_id: viewed.get(video_id, timestamp) < timestamp
+            seen_targets += rules["seen"](target)
+        filtered = filter_candidates(popularity.ranked(), rules, k)
+        candidates = filtered.kept
+        removed.update(filtered.removed)
+        target_eligible = eligible_video(target, timestamp, catalog, first_seen)
+        has_training_impression = target in training_videos
+        rank = next((i for i, video_id in enumerate(candidates, 1) if video_id == target), None)
+        eligible_targets += target_eligible
+        missing_catalog += target not in catalog
+        cold_targets += not has_training_impression
+        hits += rank is not None
+        hits_at.update(size for size in REPORT_K if rank is not None and rank <= size)
+        cold_hits += not has_training_impression and rank is not None
+        full_lists += len(candidates) == k
+        candidate_total += len(candidates)
+        rows[index] = (impression_id, target, int(target_eligible), int(has_training_impression),
+                       rank, len(candidates))
     with predictions_path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(
             ("impression_id", "target_video_id", "target_eligible", "has_training_impression",
              "target_rank", "returned_candidates")
         )
-        for impression_id, event in queries:
-            timestamp = (event.event_day, event.time_ms)
-            target = event.video_id
-            rules = {"unavailable": lambda video_id: not eligible_video(video_id, timestamp, catalog, first_seen)}
-            if shown is not None:
-                viewed = shown[event.user_id]
-                rules["seen"] = lambda video_id: viewed.get(video_id, timestamp) < timestamp
-                seen_targets += rules["seen"](target)
-            filtered = filter_candidates(ranked_ids, rules, k)
-            candidates = filtered.kept
-            removed.update(filtered.removed)
-            target_eligible = eligible_video(target, timestamp, catalog, first_seen)
-            has_training_impression = target in training_counts
-            rank = next((i for i, video_id in enumerate(candidates, 1) if video_id == target), None)
-            eligible_targets += target_eligible
-            missing_catalog += target not in catalog
-            cold_targets += not has_training_impression
-            hits += rank is not None
-            hits_at.update(size for size in REPORT_K if rank is not None and rank <= size)
-            cold_hits += not has_training_impression and rank is not None
-            full_lists += len(candidates) == k
-            candidate_total += len(candidates)
-            writer.writerow(
-                (impression_id, target, int(target_eligible), int(has_training_impression),
-                 rank, len(candidates))
-            )
+        writer.writerows(rows[index] for index in range(len(queries)))
 
     total = len(queries)
     return {
