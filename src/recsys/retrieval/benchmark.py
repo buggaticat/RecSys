@@ -10,22 +10,21 @@ from time import perf_counter
 
 import numpy as np
 import scipy
+import torch
 
 from recsys.artifacts import InputFiles, fingerprint, publish_directory, require_new, source_fingerprints, write_json
 from recsys.data.history import RecentViews
 from recsys.data.log import read_log
 from recsys.data.splits import TRAIN, VALIDATION
 from recsys.data.topic_vectors import read_topics, topic_vectors
-from recsys.models.two_tower import TwoTowerConfig
 from recsys.retrieval.channels.content import Content
 from recsys.retrieval.channels.itemcf import ItemCF, ItemCFConfig
 from recsys.retrieval.channels.popularity import Popularity
-from recsys.retrieval.channels.two_tower import TwoTowerChannel
+from recsys.retrieval.channels.two_tower import TwoTowerChannel, TwoTowerChannelConfig
 from recsys.retrieval.experiment import ExperimentResult, RetrievalConfig, RetrievalExperiment
 from recsys.retrieval.tuning import EpochSearch, GridSearch, Search
 
 CHANNELS = ("popularity", "itemcf", "content", "two_tower")
-MAX_EPOCHS = 8
 RULES = (
     "Same pool size for every run. Videos already shown to the user are left out unless the run says "
     "repeats are allowed. History is strictly earlier than the request. Settings and quotas are chosen "
@@ -35,20 +34,22 @@ RULES = (
 
 @dataclass(frozen=True)
 class ChannelConfigs:
-    """The sections of configs/retrieval.yaml. The other channels still keep their settings in Python."""
+    """The sections of configs/retrieval.yaml. Content still keeps its settings in Python."""
 
     itemcf: ItemCFConfig
+    two_tower: TwoTowerChannelConfig
 
 
 def channel_searches(topics: np.ndarray, configs: ChannelConfigs, seed: int) -> dict[str, Search]:
     """Say how to tune each channel. Add a new channel here and to CHANNELS."""
     itemcf = partial(ItemCF, watched_power=configs.itemcf.watched_power,
                      recent_views=RecentViews(configs.itemcf.recent_views, configs.itemcf.half_life))
+    two_tower = partial(TwoTowerChannel, topics, configs.two_tower, seed)
     return {
         "popularity": GridSearch(Popularity),
         "itemcf": GridSearch(itemcf, "target_power", configs.itemcf.target_powers),
         "content": GridSearch(partial(Content, topics), "popularity_power", (0.0, 0.5, 1.0)),
-        "two_tower": EpochSearch(partial(TwoTowerChannel, topics, config=TwoTowerConfig(seed=seed)), MAX_EPOCHS),
+        "two_tower": EpochSearch(two_tower, configs.two_tower.max_epochs),
     }
 
 
@@ -83,7 +84,7 @@ def benchmark_retrieval(
         "channel_configs": asdict(channel_configs),
         "impressions_outside_catalog": int((log.item < 0).sum()), **result.report,
         "environment": {"python": sys.version.split()[0], "numpy": np.__version__, "scipy": scipy.__version__,
-                        "device": "cpu"},
+                        "torch": torch.__version__, "device": "cpu"},
         "implementation_sha256": source,
     }
     with publish_directory(output_dir) as pending:

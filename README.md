@@ -13,7 +13,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m unittest discover -s tests -t .
 ```
 
-The extras add NumPy and SciPy for the learned models and FastAPI for the browser demo. The full test suite needs all three.
+The extras add NumPy, SciPy, and PyTorch for the learned models and FastAPI for the browser demo. The full test suite needs all three.
 
 ## Repository layout
 
@@ -79,12 +79,12 @@ Recall@100 on 39,132 validation long views. Two days was chosen on April 19–21
 ## Run the retrieval benchmark
 
 ```powershell
-.\.venv\Scripts\recsys.exe benchmark-retrieval --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --config configs/retrieval.yaml --output-dir runs/retrieval-pure-v3
+.\.venv\Scripts\recsys.exe benchmark-retrieval --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --config configs/retrieval.yaml --output-dir runs/retrieval-pure-v4
 ```
 
 This adds retrieval channels one at a time while always returning 100 videos, so recall cannot rise just because more videos were fetched. It takes about eight minutes. `--channels popularity itemcf` runs a shorter ladder.
 
-- **Settings.** ItemCF reads its settings from [`configs/retrieval.yaml`](configs/retrieval.yaml): copy the file, change a value, and pass the copy to `--config`. Content, two-tower, and merging still keep theirs in Python.
+- **Settings.** ItemCF and the two-tower read their settings from [`configs/retrieval.yaml`](configs/retrieval.yaml): copy the file, change a value, and pass the copy to `--config`. Content and merging still keep theirs in Python.
 - **Tuning.** Settings and quotas are chosen on April 19–21, the last three training days, separately for every set of channels. Models are then refitted on all of training and scored on validation. Test files stay sealed.
 - **Shared rules.** Every run leaves out videos the user was already shown. Requests see only strictly earlier long views. A request with no history gets popularity.
 - **Uncertainty.** Every interval resamples the same users for every run.

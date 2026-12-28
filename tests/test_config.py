@@ -6,6 +6,7 @@ from pathlib import Path
 from recsys.config import load_config
 from recsys.retrieval.benchmark import ChannelConfigs
 from recsys.retrieval.channels.itemcf import ItemCFConfig
+from recsys.retrieval.channels.two_tower import TwoTowerChannelConfig
 from recsys.retrieval.popularity_baseline import PopularityConfig
 from tests.helpers import temporary_folder
 
@@ -36,8 +37,11 @@ class ConfigTest(unittest.TestCase):
 
     def test_reads_a_section_and_a_list_of_values_to_try(self) -> None:
         shipped = load_config(CONFIGS / "retrieval.yaml", ChannelConfigs)
-        self.assertEqual(shipped, ChannelConfigs(ItemCFConfig(0.5, [0.4, 0.5, 0.6], 50, 20)))
-        good = "itemcf: {watched_power: 0.5, target_powers: [0.6], recent_views: 50, half_life: 20}"
+        self.assertEqual(shipped, ChannelConfigs(
+            ItemCFConfig(0.5, [0.4, 0.5, 0.6], 50, 20), TwoTowerChannelConfig(64, 2048, 0.003, 0.01, 50, 20, 8)))
+        itemcf = "itemcf: {watched_power: 0.5, target_powers: [0.6], recent_views: 50, half_life: 20}"
+        good = itemcf + ("\ntwo_tower: {size: 64, batch: 2048, rate: 0.003, decay: 0, recent_views: 50, half_life: 9, "
+                         "max_epochs: 8}")
         self.assertEqual(self.load(good, ChannelConfigs).itemcf.target_powers, [0.6])
         for old, new, message in (
             ("[0.6]", "0.6", "itemcf: target_powers cannot be 0.6"),
@@ -45,8 +49,11 @@ class ConfigTest(unittest.TestCase):
             ("[0.6]", "[0.6, high]", "itemcf: target_powers cannot be"),
             ("[0.6]", "[-1]", "powers cannot be negative"),
             ("half_life: 20", "half_life: 0", "half_life must be positive"),
-            ("half_life", "halflife", "itemcf has unknown settings: halflife"),
-            (good, "itemcf: 3", "itemcf must list settings"),
+            ("rate: 0.003", "rate: 0", "Two-tower settings must be positive"),
+            ("max_epochs: 8", "max_epochs: 0", "max_epochs must be positive"),
+            ("rate: 0.003", "rate: 3e-3", "two_tower: rate cannot be '3e-3'"),
+            ("half_life: 20", "halflife: 20", "itemcf has unknown settings: halflife"),
+            (itemcf, "itemcf: 3", "itemcf must list settings"),
         ):
             with self.subTest(new=new), self.assertRaisesRegex(ValueError, message):
                 self.load(good.replace(old, new), ChannelConfigs)

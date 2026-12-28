@@ -57,8 +57,8 @@ class ChannelTest(unittest.TestCase):
         self.assertFalse(np.isfinite(scores[1]).any())
 
     def test_two_tower_learns_the_link_and_leaves_empty_history_to_popularity(self) -> None:
-        config = TwoTowerConfig(size=4, batch=4, rate=0.05)
-        channel = TwoTowerChannel(np.zeros((6, 1), dtype=np.float32), epochs=20, config=config)
+        config = TwoTowerConfig(size=4, batch=4, rate=0.05, decay=0.01, recent_views=50, half_life=20.0)
+        channel = TwoTowerChannel(np.zeros((6, 1), dtype=np.float32), config, seed=0, epochs=20)
         scores = channel.fit(self.log, self.fit).score(self.requests, self.history)
         self.assertEqual(int(scores[0].argmax()), 1)
         self.assertFalse(np.isfinite(scores[1]).any())

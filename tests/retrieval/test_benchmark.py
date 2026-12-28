@@ -9,6 +9,7 @@ import numpy as np
 from recsys.data.topic_vectors import read_topics
 from recsys.retrieval.benchmark import CHANNELS, ChannelConfigs, benchmark_retrieval
 from recsys.retrieval.channels.itemcf import ItemCFConfig
+from recsys.retrieval.channels.two_tower import TwoTowerChannelConfig
 from recsys.retrieval.experiment import RetrievalConfig, channel_sets
 from recsys.retrieval.popularity_baseline import PopularityConfig, benchmark_popularity
 from tests.helpers import temporary_folder, write_csv
@@ -42,7 +43,9 @@ class BenchmarkTest(unittest.TestCase):
 
     def run_benchmark(self, names: tuple[str, ...], output: str = "run") -> dict:
         config = RetrievalConfig(k=4, quota_step=1, replicates=50)
-        channels = ChannelConfigs(ItemCFConfig(0.5, [0.4, 0.6], recent_views=50, half_life=20.0))
+        channels = ChannelConfigs(
+            ItemCFConfig(0.5, [0.4, 0.6], recent_views=50, half_life=20.0),
+            TwoTowerChannelConfig(64, 2048, rate=0.003, decay=0.01, recent_views=50, half_life=20.0, max_epochs=8))
         return benchmark_retrieval(self.root, self.catalog, self.root, self.root / output, channels, names, config)
 
     def test_all_channels_beat_popularity_when_taste_is_learnable(self) -> None:
@@ -55,6 +58,7 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(set(report["lost_without"]), set(CHANNELS))
         tried = [trial["settings"]["target_power"] for trial in report["channels"]["itemcf"]["trials"]]
         self.assertEqual(tried, report["channel_configs"]["itemcf"]["target_powers"])
+        self.assertEqual(len(report["channels"]["two_tower"]["trials"]), 8)
         self.assertEqual(report["slices"]["earlier_long_views"]["0"]["requests"], 2)
         with (self.root / "run" / "validation_hits.csv").open(encoding="utf-8", newline="") as stream:
             rows = list(csv.DictReader(stream))
