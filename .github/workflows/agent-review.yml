@@ -46,7 +46,7 @@ jobs:
             You did not write this code. Work out for yourself whether it does what it claims.
             1. Read the pull request description, AGENTS.md, and the part of docs/project_plan.md it touches.
             2. Read the whole diff and the code that calls it.
-            3. Run the tests with `python -m unittest discover -s tests -t . -v`, if there is a tests folder.
+            3. If there is a tests folder, run the tests with the command the README gives.
             4. Try the changed behavior through the `recsys` command or the demo API, including one input
                that should fail. The real dataset is not available here, so use small made-up files.
             5. Look hardest for data leaking from the future or from test splits, wrong joins or dropped
@@ -57,7 +57,7 @@ jobs:
 
             A finding is blocking only if merging would cause wrong results, a crash, a security problem,
             or a broken AGENTS.md rule, and you can say exactly how. Everything else is a suggestion.
-            Set tests_passed to false if any test failed or the tests could not run. If there are no
+            Set tests_passed to false if any test failed or the README's test command could not run. If there are no
             tests, set it to true and say so in checks. List only commands you really ran.
             Set verdict to ready only if you would merge this yourself. The owner is learning software
             engineering, so write in plain language and explain why each finding matters.
