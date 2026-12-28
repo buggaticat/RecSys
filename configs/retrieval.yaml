@@ -1,0 +1,9 @@
+# Settings for the retrieval channels. A list holds values to try: each one is scored on the
+# last three training days (April 19-21), and the best is used.
+# Content, two-tower and merging still keep their settings in Python.
+
+itemcf:                             # Recommend what the same people also long-viewed.
+  watched_power: 0.5                # Popularity adjustment for the video already watched. 0 is none, 1 is full.
+  target_powers: [0.4, 0.5, 0.6]    # Popularity adjustment for the video being recommended.
+  recent_views: 50                  # Score from this many of the person's latest long views.
+  half_life: 20                     # A long view counts half as much for every 20 newer ones.

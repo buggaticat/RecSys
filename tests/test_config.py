@@ -4,20 +4,22 @@ import unittest
 from pathlib import Path
 
 from recsys.config import load_config
+from recsys.retrieval.benchmark import ChannelConfigs
+from recsys.retrieval.channels.itemcf import ItemCFConfig
 from recsys.retrieval.popularity_baseline import PopularityConfig
 from tests.helpers import temporary_folder
 
-SHIPPED = Path(__file__).parents[1] / "configs" / "popularity.yaml"
+CONFIGS = Path(__file__).parents[1] / "configs"
 
 
 class ConfigTest(unittest.TestCase):
-    def load(self, text: str) -> PopularityConfig:
-        path = temporary_folder(self) / "popularity.yaml"
+    def load(self, text: str, kind: type = PopularityConfig):
+        path = temporary_folder(self) / "settings.yaml"
         path.write_text(text, encoding="utf-8")
-        return load_config(path, PopularityConfig)
+        return load_config(path, kind)
 
     def test_reads_the_shipped_file_and_an_empty_window(self) -> None:
-        self.assertEqual(load_config(SHIPPED, PopularityConfig), PopularityConfig(2, 100, True))
+        self.assertEqual(load_config(CONFIGS / "popularity.yaml", PopularityConfig), PopularityConfig(2, 100, True))
         self.assertIsNone(self.load("window_days: null\npool_size: 5\nhide_seen: false").window_days)
 
     def test_rejects_mistakes(self) -> None:
@@ -31,6 +33,23 @@ class ConfigTest(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, message):
                 self.load(text)
+
+    def test_reads_a_section_and_a_list_of_values_to_try(self) -> None:
+        shipped = load_config(CONFIGS / "retrieval.yaml", ChannelConfigs)
+        self.assertEqual(shipped, ChannelConfigs(ItemCFConfig(0.5, [0.4, 0.5, 0.6], 50, 20)))
+        good = "itemcf: {watched_power: 0.5, target_powers: [0.6], recent_views: 50, half_life: 20}"
+        self.assertEqual(self.load(good, ChannelConfigs).itemcf.target_powers, [0.6])
+        for old, new, message in (
+            ("[0.6]", "0.6", "itemcf: target_powers cannot be 0.6"),
+            ("[0.6]", "[]", r"itemcf: target_powers cannot be \[\]"),
+            ("[0.6]", "[0.6, high]", "itemcf: target_powers cannot be"),
+            ("[0.6]", "[-1]", "powers cannot be negative"),
+            ("half_life: 20", "half_life: 0", "half_life must be positive"),
+            ("half_life", "halflife", "itemcf has unknown settings: halflife"),
+            (good, "itemcf: 3", "itemcf must list settings"),
+        ):
+            with self.subTest(new=new), self.assertRaisesRegex(ValueError, message):
+                self.load(good.replace(old, new), ChannelConfigs)
 
 
 if __name__ == "__main__":

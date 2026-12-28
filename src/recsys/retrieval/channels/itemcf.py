@@ -1,51 +1,59 @@
 """Item-to-item collaborative filtering over long views."""
 
-import numpy as np
+from dataclasses import dataclass
 
-from recsys.data.history import History, RecentViews, expand
+import numpy as np
+from scipy import sparse
+
+from recsys.data.history import History, RecentViews
 from recsys.data.log import Log, Requests
 from recsys.retrieval.channels.base import Channel, only_positive
 
-ITEM_BLOCK = 512
+
+@dataclass(frozen=True)
+class ItemCFConfig:
+    watched_power: float
+    target_powers: list[float]  # Each is tried on the tuning days, and the best is kept.
+    recent_views: int
+    half_life: float
+
+    def __post_init__(self) -> None:
+        if min([self.watched_power, *self.target_powers]) < 0:
+            raise ValueError("ItemCF powers cannot be negative.")
+        if self.recent_views < 1 or self.half_life <= 0:
+            raise ValueError("ItemCF recent_views and half_life must be positive.")
 
 
 class ItemCF(Channel):
     """Score a video by how often the user's earlier long views were also long-viewed with it.
 
-    similarity(i, j) = shared viewers / (viewers of i ** 0.5 * viewers of j ** target_power).
-    A smaller `target_power` lets widely watched videos score higher. Heavy viewers link many
-    unrelated videos, so each viewer counts for 1 / log2(1 + videos they long-viewed).
+    similarity(watched, target) = shared viewers / (viewers of watched ** watched_power
+    * viewers of target ** target_power). A smaller `target_power` lets widely watched videos
+    score higher. Heavy viewers link many unrelated videos, so each viewer counts for
+    1 / log2(1 + videos they long-viewed).
     """
 
     name = "itemcf"
 
-    def __init__(self, target_power: float = 0.5, recent_views: RecentViews = RecentViews()) -> None:
-        self.target_power, self.recent_views = target_power, recent_views
+    def __init__(self, target_power: float, watched_power: float, recent_views: RecentViews) -> None:
+        self.target_power, self.watched_power, self.recent_views = target_power, watched_power, recent_views
 
     def fit(self, log: Log, rows: np.ndarray) -> "ItemCF":
         rows = rows & log.long_view & (log.item >= 0)
-        # Repeat long views of one video by one user count once.
-        pairs = np.unique(log.user[rows].astype(np.int64) * log.items + log.item[rows])
-        users, items = np.divmod(pairs, log.items)
-        first = np.searchsorted(users, users, side="left")
-        last = np.searchsorted(users, users, side="right")
-        viewer_weight = 1 / np.log2(1 + (last - first))
-        viewers = np.bincount(items, minlength=log.items)
-        scale = np.maximum(viewers, 1.0) ** -self.target_power
-        by_item = np.argsort(items, kind="stable")
-        item_start = np.r_[0, np.cumsum(viewers)]
+        views = (np.ones(np.count_nonzero(rows)), (log.user[rows], log.item[rows]))
+        seen = sparse.csr_array(views, shape=(int(log.user.max()) + 1, log.items))
+        seen.data[:] = 1  # Repeat long views of one video by one user count once.
+        viewer_weight = 1 / np.log2(1 + np.maximum(seen.sum(axis=1), 1))
+        viewers = np.maximum(seen.sum(axis=0), 1)
 
-        # Pure has about 7,600 videos, so every pair fits in 230 MB. A larger catalog needs top neighbours only.
-        self.similarity = np.zeros((log.items, log.items), dtype=np.float32)
-        for start in range(0, log.items, ITEM_BLOCK):
-            stop = min(start + ITEM_BLOCK, log.items)
-            chosen = by_item[item_start[start]:item_start[stop]]
-            owner, offset = expand(first[chosen], last[chosen])
-            cell = (items[chosen][owner] - start) * log.items + items[offset]
-            shared = np.bincount(cell, viewer_weight[chosen][owner], minlength=(stop - start) * log.items)
-            shared = shared.reshape(stop - start, log.items)
-            shared[np.arange(stop - start), np.arange(start, stop)] = 0
-            self.similarity[start:stop] = shared * scale / np.sqrt(np.maximum(viewers[start:stop, None], 1))
+        # Row i, column j adds up the weights of everyone who long-viewed both i and j.
+        shared = seen.T @ sparse.diags_array(viewer_weight) @ seen
+        shared.setdiag(0)
+        shared.eliminate_zeros()
+        similarity = (sparse.diags_array(viewers ** -self.watched_power) @ shared
+                      @ sparse.diags_array(viewers ** -self.target_power))
+        # Only pairs with a shared viewer are stored: about 5% of the table for Pure.
+        self.similarity = similarity.astype(np.float32).tocsr()
         return self
 
     def score(self, requests: Requests, history: History) -> np.ndarray:

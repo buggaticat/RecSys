@@ -63,6 +63,7 @@ def _add_benchmark_retrieval(commands: argparse._SubParsersAction) -> None:
         "benchmark-retrieval", help="Add retrieval channels one at a time and score standard validation.")
     _add_benchmark_paths(command)
     _add_metadata_dir(command)
+    command.add_argument("--config", type=Path, required=True, help="Settings file, such as configs/retrieval.yaml.")
     command.add_argument("--channels", nargs="+", metavar="NAME",
                          help="Channels in the order to add them, popularity first (default: all).")
     command.add_argument("--seed", type=int, default=0, help="Training and resampling seed (default: 0).")
@@ -70,12 +71,13 @@ def _add_benchmark_retrieval(commands: argparse._SubParsersAction) -> None:
 
 
 def _run_benchmark_retrieval(args: argparse.Namespace) -> dict:
-    with _needs_extra("ranking", {"numpy"}):
-        from recsys.retrieval.benchmark import CHANNELS, benchmark_retrieval
+    with _needs_extra("ranking", {"numpy", "scipy"}):
+        from recsys.retrieval.benchmark import CHANNELS, ChannelConfigs, benchmark_retrieval
         from recsys.retrieval.experiment import RetrievalConfig
     report = benchmark_retrieval(
-        args.splits_dir, args.catalog, args.metadata_dir, args.output_dir, args.channels or CHANNELS,
-        RetrievalConfig(seed=args.seed), say=lambda message: print(message, file=sys.stderr, flush=True),
+        args.splits_dir, args.catalog, args.metadata_dir, args.output_dir,
+        load_config(args.config, ChannelConfigs), args.channels or CHANNELS, RetrievalConfig(seed=args.seed),
+        say=lambda message: print(message, file=sys.stderr, flush=True),
     )
     return {key: report[key] for key in ("runs", "each_step", "lost_without", "elapsed_seconds")}
 
