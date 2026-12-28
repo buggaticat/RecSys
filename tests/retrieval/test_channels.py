@@ -59,9 +59,9 @@ class ChannelTest(unittest.TestCase):
     def test_two_tower_learns_the_link_and_leaves_empty_history_to_popularity(self) -> None:
         config = TwoTowerConfig(size=4, batch=4, rate=0.05, decay=0.01, recent_views=50, half_life=20.0)
         channel = TwoTowerChannel(np.zeros((6, 1), dtype=np.float32), config, seed=0, epochs=20)
-        scores = channel.fit(self.log, self.fit).score(self.requests, self.history)
-        self.assertEqual(int(scores[0].argmax()), 1)
-        self.assertFalse(np.isfinite(scores[1]).any())
+        near = channel.fit(self.log, self.fit).nearest(self.requests, self.history, count=6)
+        self.assertEqual((int(near[0, 0]), sorted(near[0])), (1, list(range(6))))
+        self.assertEqual(near[1].tolist(), [-1] * 6)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 Score = user vector . video vector + video bias.
 
-Retrieval trains it with `CatalogSoftmax` and calls `score_catalog`. Pre-ranking can train a
+Retrieval trains it with `CatalogSoftmax` and puts `video_vectors` in a search index. Pre-ranking can train a
 separate copy with `LabelLogLoss` and call `score_candidates`.
 """
 
@@ -74,9 +74,15 @@ class TwoTower(nn.Module):
         return self.video.weight + self.features(self.video_features)
 
     @torch.inference_mode()
-    def score_catalog(self, requests: Requests, history: History) -> np.ndarray:
-        """Score every video for each request."""
-        return (self.encode_users(requests, history) @ self.encode_videos().T + self.bias).numpy()
+    def user_vectors(self, requests: Requests, history: History) -> np.ndarray:
+        """Return vectors whose dot product with `video_vectors` is the whole score, bias included."""
+        users = self.encode_users(requests, history)
+        return torch.cat([users, torch.ones(len(users), 1)], dim=1).numpy()  # The 1 picks up the video bias.
+
+    @torch.inference_mode()
+    def video_vectors(self) -> np.ndarray:
+        """Return one vector per catalog video, with its bias as the last number."""
+        return torch.cat([self.encode_videos(), self.bias[:, None]], dim=1).numpy()
 
     @torch.inference_mode()
     def score_candidates(self, requests: Requests, history: History, candidates: np.ndarray) -> np.ndarray:

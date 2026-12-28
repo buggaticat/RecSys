@@ -1,1 +1,1 @@
-"""Retrieval channels. Each one implements `Channel` from `base`."""
+"""Retrieval channels. Each one is a `ScoreChannel` or a `VectorChannel` from `base`."""

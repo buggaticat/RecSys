@@ -46,7 +46,7 @@ class TwoTowerTest(unittest.TestCase):
         pooled = (weights["watched.weight"][2] + 0.5 * weights["watched.weight"][0]) / np.sqrt(1.25)
         videos = weights["video.weight"] + model.video_features.numpy() @ weights["features.weight"].T
         expected = [videos @ (weights["layer.weight"] @ pooled) + weights["bias"], weights["bias"]]
-        scores = model.score_catalog(requests, History(log, log.long_view))
+        scores = model.user_vectors(requests, History(log, log.long_view)) @ model.video_vectors().T
         np.testing.assert_allclose(scores, expected, rtol=1e-4, atol=1e-6)
 
     def test_losses_match_their_formulas(self) -> None:
@@ -68,8 +68,9 @@ class TwoTowerTest(unittest.TestCase):
         late = self.impressions[slice(200, 240)]
         shortlist = np.tile([0, 1, 2, 3, -1], (len(late), 1))
         scores = model.score_candidates(late, self.history, shortlist)
+        every = model.user_vectors(late, self.history) @ model.video_vectors().T
         np.testing.assert_allclose(
-            scores[:, :4], model.score_catalog(late, self.history)[:, :4], rtol=1e-5, atol=1e-6)
+            scores[:, :4], every[:, :4], rtol=1e-5, atol=1e-6)
         self.assertTrue(np.isneginf(scores[:, 4]).all())
         favourite = scores.argmax(axis=1)
         self.assertEqual((favourite % 2).tolist(), (late.user % 2).tolist())
@@ -79,7 +80,7 @@ class TwoTowerTest(unittest.TestCase):
         for _ in range(2):
             model = self.model(seed=5)
             list(model.train_epochs(self.impressions, self.history, self.softmax, epochs=2))
-            scores.append(model.score_catalog(self.impressions, self.history))
+            scores.append(model.user_vectors(self.impressions, self.history) @ model.video_vectors().T)
         np.testing.assert_array_equal(*scores)
 
 

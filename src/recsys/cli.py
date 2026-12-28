@@ -71,7 +71,7 @@ def _add_benchmark_retrieval(commands: argparse._SubParsersAction) -> None:
 
 
 def _run_benchmark_retrieval(args: argparse.Namespace) -> dict:
-    with _needs_extra("ranking", {"numpy", "scipy", "torch"}):
+    with _needs_extra("ranking", {"numpy", "scipy", "torch", "faiss"}):
         from recsys.retrieval.benchmark import CHANNELS, ChannelConfigs, benchmark_retrieval
         from recsys.retrieval.experiment import RetrievalConfig
     report = benchmark_retrieval(

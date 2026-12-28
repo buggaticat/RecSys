@@ -8,6 +8,7 @@ from functools import partial
 from pathlib import Path
 from time import perf_counter
 
+import faiss
 import numpy as np
 import scipy
 import torch
@@ -84,7 +85,7 @@ def benchmark_retrieval(
         "channel_configs": asdict(channel_configs),
         "impressions_outside_catalog": int((log.item < 0).sum()), **result.report,
         "environment": {"python": sys.version.split()[0], "numpy": np.__version__, "scipy": scipy.__version__,
-                        "torch": torch.__version__, "device": "cpu"},
+                        "torch": torch.__version__, "faiss": faiss.__version__, "device": "cpu"},
         "implementation_sha256": source,
     }
     with publish_directory(output_dir) as pending:

@@ -3,13 +3,14 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+import faiss
 import numpy as np
 
 from recsys.data.history import History
 from recsys.data.log import Log, Requests, long_view_requests
 from recsys.models.objectives import CatalogSoftmax
 from recsys.models.two_tower import TwoTower, TwoTowerConfig
-from recsys.retrieval.channels.base import NOT_OFFERED, Channel
+from recsys.retrieval.channels.base import VectorChannel
 from recsys.retrieval.channels.popularity import long_view_counts
 
 
@@ -23,7 +24,7 @@ class TwoTowerChannelConfig(TwoTowerConfig):
             raise ValueError("Two-tower max_epochs must be positive.")
 
 
-class TwoTowerChannel(Channel):
+class TwoTowerChannel(VectorChannel):
     """Offer nothing to a request without history, so popularity serves it instead."""
 
     name = "two_tower"
@@ -44,9 +45,12 @@ class TwoTowerChannel(Channel):
         requests, history = long_view_requests(log, rows & (log.item >= 0)), History(log, log.long_view & rows)
         requests = requests[history.exists_for(requests)]
         for _ in self.model.train_epochs(requests, history, CatalogSoftmax(requests.target), self.epochs):
+            vectors = self.model.video_vectors()
+            self.index = faiss.IndexFlatIP(vectors.shape[1])  # Exact: compares the user with every video.
+            self.index.add(vectors)
             yield self
 
-    def score(self, requests: Requests, history: History) -> np.ndarray:
-        scores = self.model.score_catalog(requests, history).astype(np.float64)
-        scores[~history.exists_for(requests)] = NOT_OFFERED
-        return scores
+    def nearest(self, requests: Requests, history: History, count: int) -> np.ndarray:
+        near = self.index.search(self.model.user_vectors(requests, history), count)[1]
+        near[~history.exists_for(requests)] = -1
+        return near

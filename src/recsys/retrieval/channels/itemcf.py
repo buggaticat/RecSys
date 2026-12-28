@@ -7,7 +7,7 @@ from scipy import sparse
 
 from recsys.data.history import History, RecentViews
 from recsys.data.log import Log, Requests
-from recsys.retrieval.channels.base import Channel, only_positive
+from recsys.retrieval.channels.base import ScoreChannel, only_positive
 
 
 @dataclass(frozen=True)
@@ -24,7 +24,7 @@ class ItemCFConfig:
             raise ValueError("ItemCF recent_views and half_life must be positive.")
 
 
-class ItemCF(Channel):
+class ItemCF(ScoreChannel):
     """Score a video by how often the user's earlier long views were also long-viewed with it.
 
     similarity(watched, target) = shared viewers / (viewers of watched ** watched_power

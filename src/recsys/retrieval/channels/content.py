@@ -4,11 +4,11 @@ import numpy as np
 
 from recsys.data.history import History, RecentViews
 from recsys.data.log import Log, Requests
-from recsys.retrieval.channels.base import Channel, only_positive
+from recsys.retrieval.channels.base import ScoreChannel, only_positive
 from recsys.retrieval.channels.popularity import long_view_counts
 
 
-class Content(Channel):
+class Content(ScoreChannel):
     """Score = topic similarity to recent long views * (1 + long views) ** popularity_power.
 
     Many videos share the same few topics, so topic similarity alone cannot order them.
