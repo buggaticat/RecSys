@@ -58,7 +58,7 @@ The command writes four CSVs and a `manifest.json` with input SHA-256 hashes and
 ## Run the popularity benchmark
 
 ```powershell
-.\.venv\Scripts\recsys.exe benchmark-popularity --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --config configs/popularity.yaml --output-dir runs/popularity-recent-v2
+.\.venv\Scripts\recsys.exe benchmark-popularity --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --config configs/popularity.yaml --output-dir runs/popularity-recent-v3
 ```
 
 Popularity recommends the videos with the most long views in the last two days. Settings are in [`configs/popularity.yaml`](configs/popularity.yaml): copy the file, change a value, and pass the copy to `--config`.
@@ -67,6 +67,7 @@ Popularity recommends the videos with the most long views in the last two days. 
 - **Count.** The count moves with time. Each request sees only strictly earlier long views, including those from earlier in the validation week. Ties go to the lower video ID.
 - **Availability.** A video can be recommended after its upload day or once it has appeared in a strictly earlier standard impression.
 - **Seen videos.** The filter between retrieval and pre-ranking hides them, and the next most popular videos take their place. A skipped video returns 24 hours after it was last shown. A long-viewed one stays hidden.
+- **Not interested.** A video the person marked "not interested" (`is_hate` in the logs) never comes back, even when repeats are allowed.
 
 | Count long views from | Repeats allowed | Seen videos hidden permanently | Skipped videos return after a day |
 | --- | ---: | ---: | ---: |
@@ -87,10 +88,12 @@ Each channel hands over 150 videos, the lists are merged, and the filter hides s
 - **Settings.** The candidate counts, the filter, ItemCF, and the two-tower read their settings from [`configs/retrieval.yaml`](configs/retrieval.yaml): copy the file, change a value, and pass the copy to `--config`. Content and merging still keep theirs in Python.
 - **Tuning.** Settings and quotas are chosen on April 19–21, the last three training days, separately for every set of channels. Models are then refitted on all of training and scored on validation. Test files stay sealed.
 - **Search.** The two-tower's videos are searched with an exact FAISS index, which compares the user with every video. The other channels score every video directly.
-- **Shared rules.** Channels never hide videos themselves. The filter hides videos that are not out yet, were long-viewed before, or were shown in the last 24 hours. Requests see only strictly earlier long views. A request with no history gets popularity.
+- **Shared rules.** Channels never hide videos themselves. The filter hides videos that are not out yet, were marked "not interested", were long-viewed before, or were shown in the last 24 hours. Requests see only strictly earlier long views. A request with no history gets popularity.
 - **Uncertainty.** Every interval resamples the same users for every run.
 
 ### Channel results on validation
+
+These results are from before the "not interested" rule was added. Applied to the saved pool of all four channels, that rule removes 483 videos across 302 of the 39,132 requests and no video that was then long-viewed, so the recall of that pool stays the same.
 
 **A fixed list of 100,** for comparing channels fairly:
 
@@ -135,7 +138,7 @@ These are offline results on videos that Kuaishou chose to show. In a check on t
 Run the popularity benchmark first, then use its existing output and the same catalog and split inputs.
 
 ```powershell
-.\.venv\Scripts\recsys.exe feed --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-recent-v2 --as-of 2022-04-22
+.\.venv\Scripts\recsys.exe feed --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-recent-v3 --as-of 2022-04-22
 ```
 
 The JSON response returns up to 10 video IDs and their long-view counts from the last two training days. Ties go to the lower video ID. An earlier upload day or a prior training impression qualifies a video, and an explicit future upload date excludes it. The CLI interprets the supplied date as the start of the dataset's event day and checks that it follows the training window. If fewer videos qualify, the response includes the shortfall. It verifies the catalog and train file against the saved run and scans training once to establish earlier exposures. The result uses the offline KuaiRand catalog snapshot.
@@ -147,7 +150,7 @@ A local, TikTok-style vertical feed. A new viewer can type interests or skip, th
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[demo]"
 .\.venv\Scripts\recsys.exe fetch-metadata --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --output-dir data/raw/kuairand-supplement-pure
-.\.venv\Scripts\recsys.exe build-demo --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-recent-v2 --metadata-dir data/raw/kuairand-supplement-pure --as-of 2022-04-22 --output runs/demo-v1/bundle.json
+.\.venv\Scripts\recsys.exe build-demo --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-recent-v3 --metadata-dir data/raw/kuairand-supplement-pure --as-of 2022-04-22 --output runs/demo-v1/bundle.json
 .\.venv\Scripts\recsys.exe demo --bundle runs/demo-v1/bundle.json --database runs/demo-v1/sessions.sqlite
 ```
 
