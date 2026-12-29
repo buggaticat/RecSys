@@ -23,14 +23,14 @@ The package has one folder per recommendation stage, on top of shared folders th
 | --- | --- |
 | `demo`, `serving` | The browser demo and the request-time feed |
 | `retrieval` | Channels (`popularity`, `itemcf`, `content`, `two_tower`), exact search, quota merging, and the channel experiment |
-| `filtering` | Hard rules that hide videos between retrieval and pre-ranking |
+| `filtering` | Hard rules that hide videos between retrieval and pre-ranking: `hard_filter` for one request, `batch` for many |
 | `ranking` | Ranking features and the fine-ranking benchmark |
 | `models` | The two-tower model with its training objectives, the factorization machine, and Adam |
 | `evaluation` | Recall with paired user bootstrap, GAUC, and nDCG@5 |
 | `data` | Splits, catalog eligibility, the impression log, user history, captions, and topics |
 | `config.py`, `artifacts.py`, `parallel.py` | Settings files, input fingerprints, all-or-nothing run folders, and the shared thread pool |
 
-Tests mirror these folders. Settings files are in `configs/`; popularity uses one, and the other stages still set theirs in code. Documents are in [`docs/`](docs/README.md).
+Tests mirror these folders. Settings files are in `configs/`; popularity and retrieval use one each, and ranking still sets its own in code. Documents are in [`docs/`](docs/README.md).
 
 **To add a retrieval channel,** subclass `Channel` in `retrieval/channels`, implement `fit` and `score`, and register it in `retrieval/benchmark.py`.
 
@@ -58,7 +58,7 @@ The command writes four CSVs and a `manifest.json` with input SHA-256 hashes and
 ## Run the popularity benchmark
 
 ```powershell
-.\.venv\Scripts\recsys.exe benchmark-popularity --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --config configs/popularity.yaml --output-dir runs/popularity-recent-v1
+.\.venv\Scripts\recsys.exe benchmark-popularity --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --config configs/popularity.yaml --output-dir runs/popularity-recent-v2
 ```
 
 Popularity recommends the videos with the most long views in the last two days. Settings are in [`configs/popularity.yaml`](configs/popularity.yaml): copy the file, change a value, and pass the copy to `--config`.
@@ -66,54 +66,67 @@ Popularity recommends the videos with the most long views in the last two days. 
 - **Test.** Each long view in the validation week is one request. It is a hit if the watched video is among the 100 recommended.
 - **Count.** The count moves with time. Each request sees only strictly earlier long views, including those from earlier in the validation week. Ties go to the lower video ID.
 - **Availability.** A video can be recommended after its upload day or once it has appeared in a strictly earlier standard impression.
-- **Seen videos.** Videos already shown to that person are hidden by the filter that runs between retrieval and pre-ranking, and the next most popular ones take their place.
+- **Seen videos.** The filter between retrieval and pre-ranking hides them, and the next most popular videos take their place. A skipped video returns 24 hours after it was last shown. A long-viewed one stays hidden.
 
-| Count long views from | Repeats allowed | Seen videos hidden |
-| --- | ---: | ---: |
-| All of training, then stop (earlier version) | 20.65% | 21.65% |
-| Every earlier day | 20.76% | 22.04% |
-| **Last 2 days** | 27.31% | **28.40%** |
+| Count long views from | Repeats allowed | Seen videos hidden permanently | Skipped videos return after a day |
+| --- | ---: | ---: | ---: |
+| All of training, then stop (earlier version) | 20.65% | 21.65% | 21.43% |
+| Every earlier day | 20.76% | 22.04% | not measured |
+| **Last 2 days** | 27.31% | 28.40% | **28.05%** |
 
-Recall@100 on 39,132 validation long views. Two days was chosen on April 19–21, where one and two days were nearly tied. The run saves `metrics.json` with its settings, one row per request in `validation_predictions.csv`, and the list as it stood when training ended in `popularity.csv`, which the feed uses. Use a new output directory for each run.
+Recall@100 on 39,132 validation long views. Two days was chosen on April 19–21, where one and two days were nearly tied. Letting skipped videos return costs 0.35 points (95% interval 0.25 to 0.45). It is a product choice, because people long-view a returning video about as often as a new one. The run saves `metrics.json` with its settings, one row per request in `validation_predictions.csv`, and the list as it stood when training ended in `popularity.csv`, which the feed uses. Use a new output directory for each run.
 
 ## Run the retrieval benchmark
 
 ```powershell
-.\.venv\Scripts\recsys.exe benchmark-retrieval --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --config configs/retrieval.yaml --output-dir runs/retrieval-pure-v5
+.\.venv\Scripts\recsys.exe benchmark-retrieval --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --config configs/retrieval.yaml --output-dir runs/retrieval-pure-v6
 ```
 
-This adds retrieval channels one at a time while always returning 100 videos, so recall cannot rise just because more videos were fetched. It takes about eight minutes. `--channels popularity itemcf` runs a shorter ladder.
+Each channel hands over 150 videos, the lists are merged, and the filter hides some. The run adds channels one at a time and reports two recalls: one for a fixed list of 100 videos, which cannot rise just because more videos were fetched, and one for the whole filtered pool that pre-ranking receives. It takes six to eleven minutes. `--channels popularity itemcf` runs a shorter ladder.
 
-- **Settings.** ItemCF and the two-tower read their settings from [`configs/retrieval.yaml`](configs/retrieval.yaml): copy the file, change a value, and pass the copy to `--config`. Content and merging still keep theirs in Python.
+- **Settings.** The candidate counts, the filter, ItemCF, and the two-tower read their settings from [`configs/retrieval.yaml`](configs/retrieval.yaml): copy the file, change a value, and pass the copy to `--config`. Content and merging still keep theirs in Python.
 - **Tuning.** Settings and quotas are chosen on April 19–21, the last three training days, separately for every set of channels. Models are then refitted on all of training and scored on validation. Test files stay sealed.
 - **Search.** The two-tower's videos are searched with an exact FAISS index, which compares the user with every video. The other channels score every video directly.
-- **Shared rules.** Every run leaves out videos the user was already shown. Requests see only strictly earlier long views. A request with no history gets popularity.
+- **Shared rules.** Channels never hide videos themselves. The filter hides videos that are not out yet, were long-viewed before, or were shown in the last 24 hours. Requests see only strictly earlier long views. A request with no history gets popularity.
 - **Uncertainty.** Every interval resamples the same users for every run.
 
 ### Channel results on validation
 
-| Pool of 100 videos | Recall@100 | Change from the row above (95% interval) | Slots chosen |
+**A fixed list of 100,** for comparing channels fairly:
+
+| List of 100 videos | Recall@100 | Change from the row above (95% interval) | Slots chosen |
 | --- | --- | --- | --- |
-| Popularity, seen videos hidden | 21.65% | | 100 |
-| + ItemCF | 36.66% | +15.00 points (14.51 to 15.47) | ItemCF 100 |
-| + Content | 36.66% | 0 | Content 0 |
-| + Two-tower | **40.11%** | +3.46 points (3.03 to 3.88) | Two-tower 60, ItemCF 40 |
+| Popularity | 21.43% | | 100 |
+| + ItemCF | 35.31% | +13.88 points (13.39 to 14.34) | ItemCF 100 |
+| + Content | 35.31% | 0 | Content 0 |
+| + Two-tower | **38.43%** | +3.12 points (2.73 to 3.51) | Two-tower 50, ItemCF 50 |
 
-Popularity scores 20.65% when repeats are allowed. Popularity here still counts all of training and then stops, so these gains are measured against a weaker baseline than the current 28.40%. They need rerunning.
+Hiding every seen video permanently gave 40.11% for the full set, so letting skipped videos return costs 1.68 points (1.41 to 1.96) here. Epochs and slots were tuned again for the new rule.
 
-The current plan pre-ranks a merged pool of 200–300 videos. These results are for 100, so quotas and gains still need measuring at 200 and 300.
+Popularity scores 20.65% when repeats are allowed. Popularity here still counts all of training and then stops, so these gains are measured against a weaker baseline than the current 28.05%. They need rerunning.
+
+**The pool pre-ranking receives,** with 150 videos per channel. It grows with every channel, so part of each gain comes from size:
+
+| Channels | Merged | Hidden as seen | Pool after the filter | Recall of the pool |
+| --- | ---: | ---: | ---: | ---: |
+| Popularity | 150 | 8 | 142 | 24.98% |
+| + ItemCF | 235 | 18 | 216 | 45.26% |
+| + Two-tower, without content | 298 | 20 | 277 | 56.35% |
+| All four | 355 | 21 | 335 | 58.52% |
+
+Sizes are averages per request. The plan is a pool of 200–300, which fits three channels. People with no history get popularity only, so their pool is at most 150.
 
 | Channel | Alone | Lost if removed from the full set |
 | --- | --- | --- |
-| Popularity | 21.65% | 0.45 points |
-| ItemCF | 36.20% | 0.99 points |
-| Content | 17.63% | 0 |
-| Two-tower | 38.68% | 3.46 points |
+| Popularity | 21.43% | 0.45 points |
+| ItemCF | 34.84% | 1.08 points |
+| Content | 17.35% | 0 |
+| Two-tower | 36.90% | 3.12 points |
 
 - **Popularity** gets no slots of its own but still fills short lists, mainly for people with no history.
-- **Content** helps popularity on its own (22.20% in a separate three-channel run) and adds nothing once ItemCF is present, so it can be left out of this pool.
-- **History** decides the gain. People with no earlier long view stay at popularity's 28.00%. People with one to four go from 21.72% to 38.53%.
-- **The biggest hits lose out.** Recall on videos with more than 1,000 training impressions falls from 82.03% to 72.84%, while recall on videos with 101 to 1,000 rises from 1.13% to 32.93%.
+- **Content** adds nothing to the fixed list once ItemCF is present. In the pool it adds 57 videos and 2.17 points of recall.
+- **History** decides the gain. People with no earlier long view stay at popularity's 28.32%. People with one to four go from 22.02% to 37.61%.
+- **The biggest hits lose out.** Recall on videos with more than 1,000 training impressions falls from 82.00% to 72.38%, while recall on videos with 101 to 1,000 rises from 0.78% to 30.45%.
 
 These are offline results on videos that Kuaishou chose to show. In a check on the tuning days, ItemCF also retrieved more of the videos people were shown and did not long-view (20.9%, against 13.3% for popularity), so part of the gain is predicting what gets shown. An online claim would need a live test.
 
@@ -122,7 +135,7 @@ These are offline results on videos that Kuaishou chose to show. In a check on t
 Run the popularity benchmark first, then use its existing output and the same catalog and split inputs.
 
 ```powershell
-.\.venv\Scripts\recsys.exe feed --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-recent-v1 --as-of 2022-04-22
+.\.venv\Scripts\recsys.exe feed --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-recent-v2 --as-of 2022-04-22
 ```
 
 The JSON response returns up to 10 video IDs and their long-view counts from the last two training days. Ties go to the lower video ID. An earlier upload day or a prior training impression qualifies a video, and an explicit future upload date excludes it. The CLI interprets the supplied date as the start of the dataset's event day and checks that it follows the training window. If fewer videos qualify, the response includes the shortfall. It verifies the catalog and train file against the saved run and scans training once to establish earlier exposures. The result uses the offline KuaiRand catalog snapshot.
@@ -134,7 +147,7 @@ A local, TikTok-style vertical feed. A new viewer can type interests or skip, th
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[demo]"
 .\.venv\Scripts\recsys.exe fetch-metadata --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --output-dir data/raw/kuairand-supplement-pure
-.\.venv\Scripts\recsys.exe build-demo --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-recent-v1 --metadata-dir data/raw/kuairand-supplement-pure --as-of 2022-04-22 --output runs/demo-v1/bundle.json
+.\.venv\Scripts\recsys.exe build-demo --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-recent-v2 --metadata-dir data/raw/kuairand-supplement-pure --as-of 2022-04-22 --output runs/demo-v1/bundle.json
 .\.venv\Scripts\recsys.exe demo --bundle runs/demo-v1/bundle.json --database runs/demo-v1/sessions.sqlite
 ```
 
