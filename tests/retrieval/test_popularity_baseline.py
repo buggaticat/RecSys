@@ -7,8 +7,9 @@ from recsys.retrieval.popularity_baseline import PopularityConfig, benchmark_pop
 from tests.helpers import temporary_folder, write_csv
 
 
-def settings(window_days: float | None = None, pool_size: int = 100, hide_seen: bool = False) -> PopularityConfig:
-    return PopularityConfig(window_days, pool_size, hide_seen)
+def settings(window_days: float | None = None, pool_size: int = 100, hide_seen: bool = False,
+             skipped_return_hours: float | None = 24) -> PopularityConfig:
+    return PopularityConfig(window_days, pool_size, hide_seen, skipped_return_hours)
 
 
 class PopularityTest(unittest.TestCase):
@@ -63,6 +64,17 @@ class PopularityTest(unittest.TestCase):
         self.assertEqual(result["targets_hidden_as_seen"], 2)
         self.assertEqual(result["hits"], 1)
         self.assertEqual(result["mean_removed_by_rule"], {"unavailable": 2 / 5, "seen": 14 / 5})
+
+    def test_a_skipped_video_returns_after_the_wait_but_a_long_viewed_one_does_not(self) -> None:
+        day = 24 * 60 * 60 * 1000
+        self.write_split("standard_train", [(1, 20220421, 1, 1, 0), (2, 20220421, 1, 0, 0)])
+        # Both come back 24 hours later. Video 2 was skipped, so only video 2 may be recommended.
+        self.write_split("standard_validation", [(1, 20220422, 1 + day, 1, 0), (2, 20220422, 1 + day, 1, 0)])
+        for hours, hits in ((24, 1), (25, 0), (None, 0)):
+            with self.subTest(hours=hours):
+                result = benchmark_popularity(self.root, self.catalog, self.root / f"run-{hours}",
+                                              settings(hide_seen=True, skipped_return_hours=hours))
+                self.assertEqual((result["hits"], result["targets_hidden_as_seen"]), (hits, 2 - hits))
 
     def test_rejects_randomized_validation_without_output(self) -> None:
         self.write_split("standard_validation", [(1, 20220422, 1, 1, 1)])

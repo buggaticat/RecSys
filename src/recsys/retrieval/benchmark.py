@@ -22,13 +22,15 @@ from recsys.retrieval.channels.content import Content
 from recsys.retrieval.channels.itemcf import ItemCF, ItemCFConfig
 from recsys.retrieval.channels.popularity import Popularity
 from recsys.retrieval.channels.two_tower import TwoTowerChannel, TwoTowerChannelConfig
-from recsys.retrieval.experiment import ExperimentResult, RetrievalConfig, RetrievalExperiment
+from recsys.retrieval.experiment import CandidateConfig, ExperimentResult, RetrievalConfig, RetrievalExperiment
 from recsys.retrieval.tuning import EpochSearch, GridSearch, Search
 
 CHANNELS = ("popularity", "itemcf", "content", "two_tower")
 RULES = (
-    "Same pool size for every run. Videos already shown to the user are left out unless the run says "
-    "repeats are allowed. History is strictly earlier than the request. Settings and quotas are chosen "
+    "`recall` compares every run at one fixed list size, k. `pool` is everything the channels hand over, "
+    "merged and then filtered, so it grows with each channel. The filter hides videos that are not out yet, "
+    "were long-viewed before, or were shown within skipped_return_hours, unless the run says repeats are "
+    "allowed. History is strictly earlier than the request. Settings and quotas are chosen "
     "on the last training days, then models are refitted on all of training."
 )
 
@@ -37,6 +39,7 @@ RULES = (
 class ChannelConfigs:
     """The sections of configs/retrieval.yaml. Content still keeps its settings in Python."""
 
+    candidates: CandidateConfig
     itemcf: ItemCFConfig
     two_tower: TwoTowerChannelConfig
 
@@ -68,12 +71,12 @@ def benchmark_retrieval(
         TRAIN: splits_dir / f"{TRAIN}.csv", VALIDATION: splits_dir / f"{VALIDATION}.csv",
         "video_catalog": catalog_path, "video_topics": metadata_dir / "video_text.csv",
     })
-    source = source_fingerprints("data", "evaluation", "models", "retrieval")
+    source = source_fingerprints("data", "evaluation", "filtering", "models", "retrieval")
     topics = read_topics(catalog_path, metadata_dir)
     log = read_log(splits_dir, catalog_path)
     say(f"Read {len(log.user):,} standard impressions")
 
-    experiment = RetrievalExperiment(log, config, say)
+    experiment = RetrievalExperiment(log, channel_configs.candidates, config, say)
     searches = channel_searches(topic_vectors(log.video_ids, topics), channel_configs, config.seed)
     for name in names:
         experiment.add_channel(name, searches[name])

@@ -10,7 +10,7 @@ from recsys.data.topic_vectors import read_topics
 from recsys.retrieval.benchmark import CHANNELS, ChannelConfigs, benchmark_retrieval
 from recsys.retrieval.channels.itemcf import ItemCFConfig
 from recsys.retrieval.channels.two_tower import TwoTowerChannelConfig
-from recsys.retrieval.experiment import RetrievalConfig, channel_sets
+from recsys.retrieval.experiment import CandidateConfig, RetrievalConfig, channel_sets
 from recsys.retrieval.popularity_baseline import PopularityConfig, benchmark_popularity
 from tests.helpers import temporary_folder, write_csv
 
@@ -44,6 +44,7 @@ class BenchmarkTest(unittest.TestCase):
     def run_benchmark(self, names: tuple[str, ...], output: str = "run") -> dict:
         config = RetrievalConfig(k=4, quota_step=1, replicates=50)
         channels = ChannelConfigs(
+            CandidateConfig(per_channel=12, skipped_return_hours=24),
             ItemCFConfig(0.5, [0.4, 0.6], recent_views=50, half_life=20.0),
             TwoTowerChannelConfig(64, 2048, rate=0.003, decay=0.01, recent_views=50, half_life=20.0, max_epochs=8))
         return benchmark_retrieval(self.root, self.catalog, self.root, self.root / output, channels, names, config)
@@ -54,7 +55,7 @@ class BenchmarkTest(unittest.TestCase):
         for name in ("itemcf", "content", "two_tower"):
             self.assertGreater(runs[name]["recall"], runs["popularity"]["recall"], name)
         full = runs[" + ".join(CHANNELS)]
-        self.assertEqual((sum(full["quotas"].values()), full["mean_pool_size"]), (4, 4.0))
+        self.assertEqual((sum(full["quotas"].values()), full["mean_list_size"]), (4, 4.0))
         self.assertEqual(set(report["lost_without"]), set(CHANNELS))
         tried = [trial["settings"]["target_power"] for trial in report["channels"]["itemcf"]["trials"]]
         self.assertEqual(tried, report["channel_configs"]["itemcf"]["target_powers"])
@@ -66,7 +67,12 @@ class BenchmarkTest(unittest.TestCase):
         with np.load(self.root / "run" / "validation_pool.npz") as saved:
             self.assertEqual(saved["impression_id"].astype(str).tolist(), [row["impression_id"] for row in rows])
             targets = np.array([int(row["target_video_id"]) for row in rows])
-            self.assertEqual(int((saved["video_id"] == targets[:, None]).sum()), full["hits"])
+            self.assertEqual(int((saved["video_id"] == targets[:, None]).sum()), full["pool"]["hits"])
+            self.assertEqual((saved["video_id"] >= 0).sum(axis=1).mean(), full["pool"]["mean_size"])
+            self.assertTrue(((saved["source"] >= 0) == (saved["video_id"] >= 0)).all())
+        # Popularity hands over all 12 videos, so merging adds none and only the filter changes the size.
+        self.assertEqual(full["pool"]["mean_merged"], 12)
+        self.assertEqual(full["pool"]["mean_size"], 12 - sum(full["pool"]["mean_removed_by_rule"].values()))
 
     def test_rejects_metadata_that_misses_catalog_videos(self) -> None:
         self.assertEqual(read_topics(self.catalog, self.root)[1], {"tag:1": 1.0, "tag:2": 1.0, "category_1:odd": 0.9})
@@ -78,7 +84,7 @@ class BenchmarkTest(unittest.TestCase):
     def test_first_run_matches_the_saved_popularity_list(self) -> None:
         report = self.run_benchmark(("popularity",))
         # The channel still counts all of training and then stops, like the list saved with this window.
-        all_days = PopularityConfig(window_days=None, pool_size=4, hide_seen=False)
+        all_days = PopularityConfig(window_days=None, pool_size=4, hide_seen=False, skipped_return_hours=None)
         baseline = benchmark_popularity(self.root, self.catalog, self.root / "baseline", all_days)
         with (self.root / "baseline" / "popularity.csv").open(encoding="utf-8", newline="") as stream:
             top = [row["video_id"] for row in csv.DictReader(stream)][:4]

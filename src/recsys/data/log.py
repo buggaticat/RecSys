@@ -25,12 +25,17 @@ class Log:
     user: np.ndarray
     item: np.ndarray
     time: np.ndarray
+    time_ms: np.ndarray  # The clock time, for measuring gaps. Use `time` to say what came first.
     day: np.ndarray
     long_view: np.ndarray
 
     @property
     def items(self) -> int:
         return len(self.video_ids)
+
+    def time_ms_at(self, time: np.ndarray) -> np.ndarray:
+        """Return the clock time behind each `time` value, which must occur in the log."""
+        return self.time_ms[np.searchsorted(self.time, time)]
 
     def window(self, first_day: int, last_day: int) -> np.ndarray:
         """Return a row mask for an inclusive range of YYYYMMDD days."""
@@ -99,7 +104,7 @@ def log_from_columns(ids: np.ndarray, table: np.ndarray, catalog: dict[int, int 
     return Log(
         video_ids=video_ids, available_from=np.minimum(by_upload, first_seen + 1),
         impression_id=ids, user=np.unique(table[:, 0], return_inverse=True)[1],
-        item=item, time=time, day=day, long_view=table[:, 4].astype(bool),
+        item=item, time=time, time_ms=time_ms, day=day, long_view=table[:, 4].astype(bool),
     )
 
 

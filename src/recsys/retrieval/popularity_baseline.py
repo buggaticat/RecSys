@@ -2,13 +2,14 @@
 
 import csv
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from recsys.artifacts import InputFiles, publish_directory, require_new, write_json
 from recsys.data.catalog import Timestamp, eligible_video, load_catalog
 from recsys.data.splits import TRAIN, VALIDATION, Impression, read_prepared_split
-from recsys.filtering.hard_filter import filter_candidates
+from recsys.filtering.hard_filter import Showing, filter_candidates, hidden_as_seen
 from recsys.retrieval.recent_popularity import RecentPopularity
 
 REPORT_K = (100, 200, 300)
@@ -21,12 +22,15 @@ class PopularityConfig:
     window_days: float | None
     pool_size: int
     hide_seen: bool
+    skipped_return_hours: float | None
 
     def __post_init__(self) -> None:
         if self.pool_size < 1:
             raise ValueError("pool_size must be positive.")
         if self.window_days is not None and self.window_days <= 0:
             raise ValueError("window_days must be positive, or null for every earlier day.")
+        if self.skipped_return_hours is not None and self.skipped_return_hours < 0:
+            raise ValueError("skipped_return_hours cannot be negative.")
 
 
 def benchmark_popularity(splits_dir: Path, catalog_path: Path, output_dir: Path, config: PopularityConfig) -> dict:
@@ -48,7 +52,8 @@ def benchmark_popularity(splits_dir: Path, catalog_path: Path, output_dir: Path,
     training_videos: set[int] = set()
     training_end: Timestamp = (0, 0)
     first_seen: dict[int, Timestamp] = {}
-    shown: defaultdict[int, dict[int, Timestamp]] = defaultdict(dict)
+    # Every showing, by user and video.
+    shown: defaultdict[int, defaultdict[int, list[Showing]]] = defaultdict(lambda: defaultdict(list))
     train_rows = 0
     for train_rows, (_, event) in enumerate(read_prepared_split(paths[TRAIN], TRAIN), start=1):
         timestamp = (event.event_day, event.time_ms)
@@ -58,7 +63,7 @@ def benchmark_popularity(splits_dir: Path, catalog_path: Path, output_dir: Path,
             long_views.append((timestamp, event.video_id))
         _observe(first_seen, event)
         if config.hide_seen:
-            _observe(shown[event.user_id], event)
+            shown[event.user_id][event.video_id].append((timestamp, bool(event.long_view)))
     if not train_rows:
         raise ValueError("The standard training split is empty.")
     training_long_views = len(long_views)
@@ -68,11 +73,12 @@ def benchmark_popularity(splits_dir: Path, catalog_path: Path, output_dir: Path,
     for validation_rows, (impression_id, event) in enumerate(
         read_prepared_split(paths[VALIDATION], VALIDATION), start=1
     ):
+        timestamp = (event.event_day, event.time_ms)
         _observe(first_seen, event)
         if config.hide_seen:
-            _observe(shown[event.user_id], event)
+            shown[event.user_id][event.video_id].append((timestamp, bool(event.long_view)))
         if event.long_view:
-            long_views.append(((event.event_day, event.time_ms), event.video_id))
+            long_views.append((timestamp, event.video_id))
             queries.append((impression_id, event))
     if not queries:
         raise ValueError("The standard validation split has no long-view queries.")
@@ -86,8 +92,8 @@ def benchmark_popularity(splits_dir: Path, catalog_path: Path, output_dir: Path,
             writer.writerow(("video_id", "training_long_views"))
             writer.writerows((video_id, popularity.counts[video_id]) for video_id in popularity.ranked())
         results = _evaluate(
-            queries, popularity, catalog, first_seen, shown if config.hide_seen else None, training_videos,
-            config.pool_size, pending / "validation_predictions.csv",
+            queries, popularity, catalog, first_seen, shown if config.hide_seen else None,
+            config.skipped_return_hours, training_videos, config.pool_size, pending / "validation_predictions.csv",
         )
         inputs.check_unchanged()
         report = {
@@ -119,8 +125,8 @@ def _observe(first_seen: dict[int, Timestamp], event: Impression) -> None:
 def _evaluate(
     queries: list[tuple[str, Impression]], popularity: RecentPopularity,
     catalog: dict[int, int | None], first_seen: dict[int, Timestamp],
-    shown: dict[int, dict[int, Timestamp]] | None, training_videos: set[int], k: int,
-    predictions_path: Path,
+    shown: Mapping[int, Mapping[int, list[Showing]]] | None, skipped_return_hours: float | None,
+    training_videos: set[int], k: int, predictions_path: Path,
 ) -> dict:
     hits = eligible_targets = missing_catalog = cold_targets = cold_hits = 0
     full_lists = candidate_total = seen_targets = 0
@@ -135,8 +141,9 @@ def _evaluate(
         popularity.move_to(timestamp)
         rules = {"unavailable": lambda video_id: not eligible_video(video_id, timestamp, catalog, first_seen)}
         if shown is not None:
-            viewed = shown[event.user_id]
-            rules["seen"] = lambda video_id: viewed.get(video_id, timestamp) < timestamp
+            showings = shown[event.user_id]
+            rules["seen"] = lambda video_id: hidden_as_seen(
+                showings.get(video_id, ()), timestamp, skipped_return_hours)
             seen_targets += rules["seen"](target)
         filtered = filter_candidates(popularity.ranked(), rules, k)
         candidates = filtered.kept

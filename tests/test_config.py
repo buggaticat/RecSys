@@ -7,6 +7,7 @@ from recsys.config import load_config
 from recsys.retrieval.benchmark import ChannelConfigs
 from recsys.retrieval.channels.itemcf import ItemCFConfig
 from recsys.retrieval.channels.two_tower import TwoTowerChannelConfig
+from recsys.retrieval.experiment import CandidateConfig
 from recsys.retrieval.popularity_baseline import PopularityConfig
 from tests.helpers import temporary_folder
 
@@ -20,16 +21,18 @@ class ConfigTest(unittest.TestCase):
         return load_config(path, kind)
 
     def test_reads_the_shipped_file_and_an_empty_window(self) -> None:
-        self.assertEqual(load_config(CONFIGS / "popularity.yaml", PopularityConfig), PopularityConfig(2, 100, True))
-        self.assertIsNone(self.load("window_days: null\npool_size: 5\nhide_seen: false").window_days)
+        self.assertEqual(load_config(CONFIGS / "popularity.yaml", PopularityConfig), PopularityConfig(2, 100, True, 24))
+        empty = self.load("window_days: null\npool_size: 5\nhide_seen: false\nskipped_return_hours: null")
+        self.assertEqual((empty.window_days, empty.skipped_return_hours), (None, None))
 
     def test_rejects_mistakes(self) -> None:
         for text, message in (
-            ("window_day: 2\npool_size: 5\nhide_seen: true", "unknown settings: window_day"),
-            ("window_days: 2\npool_size: 5", "missing settings: hide_seen"),
-            ("window_days: 3e-3\npool_size: 5\nhide_seen: true", "window_days cannot be '3e-3'"),
-            ("window_days: 2\npool_size: true\nhide_seen: true", "pool_size cannot be True"),
-            ("window_days: 0\npool_size: 5\nhide_seen: true", "window_days must be positive"),
+            ("window_day: 2\npool_size: 5\nhide_seen: true\nskipped_return_hours: 24", "unknown settings: window_day"),
+            ("window_days: 2\npool_size: 5\nskipped_return_hours: 24", "missing settings: hide_seen"),
+            ("window_days: 3e-3\npool_size: 5\nhide_seen: true\nskipped_return_hours: 24", "window_days cannot be '3e-3'"),
+            ("window_days: 2\npool_size: true\nhide_seen: true\nskipped_return_hours: 24", "pool_size cannot be True"),
+            ("window_days: 0\npool_size: 5\nhide_seen: true\nskipped_return_hours: 24", "window_days must be positive"),
+            ("window_days: 2\npool_size: 5\nhide_seen: true\nskipped_return_hours: -1", "cannot be negative"),
             ("- 2", "must list settings"),
         ):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, message):
@@ -38,12 +41,17 @@ class ConfigTest(unittest.TestCase):
     def test_reads_a_section_and_a_list_of_values_to_try(self) -> None:
         shipped = load_config(CONFIGS / "retrieval.yaml", ChannelConfigs)
         self.assertEqual(shipped, ChannelConfigs(
-            ItemCFConfig(0.5, [0.4, 0.5, 0.6], 50, 20), TwoTowerChannelConfig(64, 2048, 0.003, 0.01, 50, 20, 8)))
+            CandidateConfig(150, 24), ItemCFConfig(0.5, [0.4, 0.5, 0.6], 50, 20), TwoTowerChannelConfig(64, 2048, 0.003, 0.01, 50, 20, 8)))
+        # Both benchmarks must hide seen videos by the same rule.
+        self.assertEqual(shipped.candidates.skipped_return_hours,
+                         load_config(CONFIGS / "popularity.yaml", PopularityConfig).skipped_return_hours)
         itemcf = "itemcf: {watched_power: 0.5, target_powers: [0.6], recent_views: 50, half_life: 20}"
-        good = itemcf + ("\ntwo_tower: {size: 64, batch: 2048, rate: 0.003, decay: 0, recent_views: 50, half_life: 9, "
+        good = "candidates: {per_channel: 150, skipped_return_hours: 24}\n" + itemcf + ("\ntwo_tower: {size: 64, batch: 2048, rate: 0.003, decay: 0, recent_views: 50, half_life: 9, "
                          "max_epochs: 8}")
         self.assertEqual(self.load(good, ChannelConfigs).itemcf.target_powers, [0.6])
         for old, new, message in (
+            ("per_channel: 150", "per_channel: 0", "per_channel must be positive"),
+            ("hours: 24", "hours: -1", "skipped_return_hours cannot be negative"),
             ("[0.6]", "0.6", "itemcf: target_powers cannot be 0.6"),
             ("[0.6]", "[]", r"itemcf: target_powers cannot be \[\]"),
             ("[0.6]", "[0.6, high]", "itemcf: target_powers cannot be"),

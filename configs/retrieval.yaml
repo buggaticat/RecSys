@@ -2,6 +2,11 @@
 # last three training days (April 19-21), and the best is used.
 # Content and merging still keep their settings in Python.
 
+candidates:                         # What reaches pre-ranking: channels hand over, lists merge, then the filter hides.
+  per_channel: 150                  # Videos each channel hands over.
+  skipped_return_hours: 24          # Let a skipped video return this long after it was last shown. null never does.
+                                    # A long-viewed video stays hidden. Keep this the same as in popularity.yaml.
+
 itemcf:                             # Recommend what the same people also long-viewed.
   watched_power: 0.5                # Popularity adjustment for the video already watched. 0 is none, 1 is full.
   target_powers: [0.4, 0.5, 0.6]    # Popularity adjustment for the video being recommended.

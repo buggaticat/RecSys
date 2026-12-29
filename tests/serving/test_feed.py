@@ -7,7 +7,7 @@ from recsys.retrieval.popularity_baseline import PopularityConfig, benchmark_pop
 from recsys.serving.feed import empty_profile_feed
 from tests.helpers import temporary_folder, write_csv
 
-ALL_DAYS = PopularityConfig(window_days=None, pool_size=100, hide_seen=False)
+ALL_DAYS = PopularityConfig(window_days=None, pool_size=100, hide_seen=False, skipped_return_hours=None)
 
 
 class EmptyProfileFeedTest(unittest.TestCase):
