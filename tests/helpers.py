@@ -22,7 +22,10 @@ def write_csv(path: Path, header: Sequence[str], rows: Iterable[Sequence]) -> No
 
 
 def make_log(rows: list[tuple[int, ...]], catalog: dict[int, int | None]):
-    """Build a log from (user, video, day, time_ms, long_view) rows, plus optional not_interested, play_ms, duration_ms and tab."""
+    """Build a log from (user, video, day, time_ms, long_view) rows.
+
+    A row may go on with not_interested, play_ms, duration_ms and tab.
+    """
     from recsys.data.log import build_log
     from recsys.data.splits import Impression
 
