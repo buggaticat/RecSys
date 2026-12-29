@@ -75,7 +75,7 @@ class VideoTable(nn.Module):
         slot, slots = shared_slots(views, config.own_vector_views, config.shared_video_slots)
         creator_slot, creator_slots = shared_slots(creator_views, config.own_vector_views, config.shared_creator_slots)
         # These stay in normal memory, because a large catalog would crowd the GPU.
-        self.columns = [torch.from_numpy(column.astype(np.int64)) for column in
+        self.columns = [torch.from_numpy(column.astype(np.int32)) for column in
                         (slot, creator_slot[videos.creator], videos.length, videos.upload_type, videos.labels)]
         self.id = nn.Embedding(slots, config.id_size)
         self.creator = nn.Embedding(creator_slots, config.id_size)
@@ -91,7 +91,7 @@ class VideoTable(nn.Module):
     def forward(self, item: Tensor) -> Tensor:
         distinct, place = torch.unique(item, return_inverse=True)
         rows = distinct.cpu()
-        slot, creator, length, upload_type, labels = (column[rows].to(item.device) for column in self.columns)
+        slot, creator, length, upload_type, labels = (column[rows].to(item.device).long() for column in self.columns)
         known = torch.cat([self.id(slot), self.creator(creator), self.length(length),
                            self.upload_type(upload_type), self.labels(labels)], dim=-1)
         return known[place]

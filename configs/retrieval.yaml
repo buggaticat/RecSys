@@ -39,7 +39,7 @@ two_tower:                          # A trained model that turns each person and
   rate: 0.001                       # Step size for the layers.
   embedding_rate: 0.003             # Step size for the lookup tables.
   decay: 0.01                       # Shrinks weights a little each step, to limit memorizing.
-  max_epochs: 12                    # Passes over the data to try. Each one is scored, and the best is used.
+  max_epochs: 20                    # Passes over the data to try. Each one is scored, and the best is used.
   device: auto                      # auto uses the GPU when there is one. Or cpu, or cuda.
 
   # Search: a FAISS index description. Flat checks every video. IVF4096,PQ32 groups and compresses them for 27K.
