@@ -18,6 +18,7 @@ from recsys.data.history import RecentViews
 from recsys.data.log import read_log
 from recsys.data.splits import TRAIN, VALIDATION
 from recsys.data.topic_vectors import read_topics, topic_vectors
+from recsys.data.video_inputs import VideoInputs, read_video_inputs
 from recsys.retrieval.channels.content import Content
 from recsys.retrieval.channels.itemcf import ItemCF, ItemCFConfig
 from recsys.retrieval.channels.popularity import Popularity
@@ -44,11 +45,11 @@ class ChannelConfigs:
     two_tower: TwoTowerChannelConfig
 
 
-def channel_searches(topics: np.ndarray, configs: ChannelConfigs, seed: int) -> dict[str, Search]:
+def channel_searches(topics: np.ndarray, videos: VideoInputs, configs: ChannelConfigs, seed: int) -> dict[str, Search]:
     """Say how to tune each channel. Add a new channel here and to CHANNELS."""
     itemcf = partial(ItemCF, watched_power=configs.itemcf.watched_power,
                      recent_views=RecentViews(configs.itemcf.recent_views, configs.itemcf.half_life))
-    two_tower = partial(TwoTowerChannel, topics, configs.two_tower, seed)
+    two_tower = partial(TwoTowerChannel, videos, configs.two_tower, seed)
     return {
         "popularity": GridSearch(Popularity),
         "itemcf": GridSearch(itemcf, "target_power", configs.itemcf.target_powers),
@@ -77,7 +78,8 @@ def benchmark_retrieval(
     say(f"Read {len(log.user):,} standard impressions")
 
     experiment = RetrievalExperiment(log, channel_configs.candidates, config, say)
-    searches = channel_searches(topic_vectors(log.video_ids, topics), channel_configs, config.seed)
+    videos = read_video_inputs(catalog_path, topics)
+    searches = channel_searches(topic_vectors(log.video_ids, topics), videos, channel_configs, config.seed)
     for name in names:
         experiment.add_channel(name, searches[name])
     result = experiment.evaluate()
@@ -88,7 +90,8 @@ def benchmark_retrieval(
         "channel_configs": asdict(channel_configs),
         "impressions_outside_catalog": int((log.item < 0).sum()), **result.report,
         "environment": {"python": sys.version.split()[0], "numpy": np.__version__, "scipy": scipy.__version__,
-                        "torch": torch.__version__, "faiss": faiss.__version__, "device": "cpu"},
+                        "torch": torch.__version__, "faiss": faiss.__version__,
+                        "gpu": torch.cuda.get_device_name() if torch.cuda.is_available() else None},
         "implementation_sha256": source,
     }
     with publish_directory(output_dir) as pending:

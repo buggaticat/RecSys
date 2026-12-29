@@ -7,11 +7,10 @@ import numpy as np
 from recsys.data.history import History, RecentViews
 from recsys.data.log import long_view_requests
 from recsys.data.topic_vectors import topic_vectors
-from recsys.models.two_tower import TwoTowerConfig
 from recsys.retrieval.channels.content import Content
 from recsys.retrieval.channels.itemcf import ItemCF
-from recsys.retrieval.channels.two_tower import TwoTowerChannel
-from tests.helpers import make_log
+from recsys.retrieval.channels.two_tower import TwoTowerChannel, TwoTowerChannelConfig
+from tests.helpers import make_log, make_videos, tower_config
 
 
 class ChannelTest(unittest.TestCase):
@@ -57,8 +56,8 @@ class ChannelTest(unittest.TestCase):
         self.assertFalse(np.isfinite(scores[1]).any())
 
     def test_two_tower_learns_the_link_and_leaves_empty_history_to_popularity(self) -> None:
-        config = TwoTowerConfig(size=4, batch=4, rate=0.05, decay=0.01, recent_views=50, half_life=20.0)
-        channel = TwoTowerChannel(np.zeros((6, 1), dtype=np.float32), config, seed=0, epochs=20)
+        config = tower_config(TwoTowerChannelConfig, random_videos=6, max_epochs=20, index="Flat", index_search="")
+        channel = TwoTowerChannel(make_videos([0] * 6), config, seed=0, epochs=20)
         near = channel.fit(self.log, self.fit).nearest(self.requests, self.history, count=6)
         self.assertEqual((int(near[0, 0]), sorted(near[0])), (1, list(range(6))))
         self.assertEqual(near[1].tolist(), [-1] * 6)

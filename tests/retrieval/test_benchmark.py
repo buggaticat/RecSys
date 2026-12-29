@@ -12,15 +12,15 @@ from recsys.retrieval.channels.itemcf import ItemCFConfig
 from recsys.retrieval.channels.two_tower import TwoTowerChannelConfig
 from recsys.retrieval.experiment import CandidateConfig, RetrievalConfig, channel_sets
 from recsys.retrieval.popularity_baseline import PopularityConfig, benchmark_popularity
-from tests.helpers import temporary_folder, write_csv
+from tests.helpers import temporary_folder, tower_config, write_csv
 
 
 class BenchmarkTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = temporary_folder(self)
         self.catalog = self.root / "catalog.csv"
-        write_csv(self.catalog, ("video_id", "upload_dt", "tag"),
-                   [(video, "2022-04-01", "1,2" if video else "") for video in range(12)])
+        write_csv(self.catalog, ("video_id", "upload_dt", "tag", "author_id", "upload_type", "video_duration"),
+                  [(video, "2022-04-01", "1,2" if video else "", video, "Web", 30_000) for video in range(12)])
         self.write_topics(range(12))
         rng = np.random.default_rng(3)
         # Even users watch even videos, so earlier long views predict later ones.
@@ -33,8 +33,9 @@ class BenchmarkTest(unittest.TestCase):
 
     def write_split(self, split: str, rows: list) -> None:
         write_csv(self.root / f"{split}.csv",
-                   ("impression_id", "user_id", "video_id", "date", "time_ms", "long_view", "is_rand", "is_hate"),
-                   [(f"{split}:{i}", *row, 0) for i, row in enumerate(rows)])
+                   ("impression_id", "user_id", "video_id", "date", "time_ms", "long_view", "is_rand", "is_hate",
+                   "play_time_ms", "duration_ms", "tab"),
+                  [(f"{split}:{i}", *row, 0, 20_000, 30_000, 1) for i, row in enumerate(rows)])
 
     def write_topics(self, videos: range) -> None:
         levels = [f"category_{level}{suffix}" for suffix in ("", "_prob") for level in range(1, 5)]
@@ -46,7 +47,7 @@ class BenchmarkTest(unittest.TestCase):
         channels = ChannelConfigs(
             CandidateConfig(per_channel=12, skipped_return_hours=24),
             ItemCFConfig(0.5, [0.4, 0.6], recent_views=50, half_life=20.0),
-            TwoTowerChannelConfig(64, 2048, rate=0.003, decay=0.01, recent_views=50, half_life=20.0, max_epochs=8))
+            tower_config(TwoTowerChannelConfig, random_videos=12, max_epochs=8, index="Flat", index_search=""))
         return benchmark_retrieval(self.root, self.catalog, self.root, self.root / output, channels, names, config)
 
     def test_all_channels_beat_popularity_when_taste_is_learnable(self) -> None:

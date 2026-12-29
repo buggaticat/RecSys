@@ -1,4 +1,4 @@
-"""Retrieve with a two-tower model trained to pick the next long view from the catalog."""
+"""Retrieve with a two-tower model trained to pick the next long view."""
 
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -8,7 +8,8 @@ import numpy as np
 
 from recsys.data.history import History
 from recsys.data.log import Log, Requests, long_view_requests
-from recsys.models.objectives import CatalogSoftmax
+from recsys.data.video_inputs import VideoInputs
+from recsys.models.objectives import SampledSoftmax
 from recsys.models.two_tower import TwoTower, TwoTowerConfig
 from recsys.retrieval.channels.base import VectorChannel
 from recsys.retrieval.channels.popularity import long_view_counts
@@ -16,12 +17,15 @@ from recsys.retrieval.channels.popularity import long_view_counts
 
 @dataclass(frozen=True)
 class TwoTowerChannelConfig(TwoTowerConfig):
+    random_videos: int
     max_epochs: int  # Every epoch up to this one is tried on the tuning days, and the best is kept.
+    index: str  # A FAISS index_factory description.
+    index_search: str  # FAISS search settings for that index, or empty.
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if self.max_epochs < 1:
-            raise ValueError("Two-tower max_epochs must be positive.")
+        if self.max_epochs < 1 or self.random_videos < 0:
+            raise ValueError("Two-tower max_epochs must be positive and random_videos cannot be negative.")
 
 
 class TwoTowerChannel(VectorChannel):
@@ -29,8 +33,8 @@ class TwoTowerChannel(VectorChannel):
 
     name = "two_tower"
 
-    def __init__(self, topics: np.ndarray, config: TwoTowerConfig, seed: int, epochs: int) -> None:
-        self.topics, self.config, self.seed, self.epochs = topics, config, seed, epochs
+    def __init__(self, videos: VideoInputs, config: TwoTowerChannelConfig, seed: int, epochs: int) -> None:
+        self.videos, self.config, self.seed, self.epochs = videos, config, seed, epochs
 
     def fit(self, log: Log, rows: np.ndarray) -> "TwoTowerChannel":
         for _ in self.fit_by_epoch(log, rows):
@@ -39,16 +43,23 @@ class TwoTowerChannel(VectorChannel):
 
     def fit_by_epoch(self, log: Log, rows: np.ndarray) -> Iterator["TwoTowerChannel"]:
         """Yield this channel after each epoch, so a caller can choose when to stop."""
-        views = (1.0 + long_view_counts(log, rows)).astype(np.float32)
-        self.model = TwoTower(self.topics, np.log(views / views.sum()), self.config, self.seed)
+        self.model = TwoTower(self.videos, long_view_counts(log, rows), self.config, self.seed)
         # Each training long view is a request that sees only strictly earlier long views.
         requests, history = long_view_requests(log, rows & (log.item >= 0)), History(log, log.long_view & rows)
         requests = requests[history.exists_for(requests)]
-        for _ in self.model.train_epochs(requests, history, CatalogSoftmax(requests.target), self.epochs):
-            vectors = self.model.video_vectors()
-            self.index = faiss.IndexFlatIP(vectors.shape[1])  # Exact: compares the user with every video.
-            self.index.add(vectors)
+        objective = SampledSoftmax(requests.target, requests.user, log.items, self.config.random_videos, self.seed)
+        for _ in self.model.train_epochs(requests, history, objective, self.epochs):
+            self.index = self._build_index(self.model.video_vectors())
             yield self
+
+    def _build_index(self, vectors: np.ndarray) -> faiss.Index:
+        index = faiss.index_factory(vectors.shape[1], self.config.index, faiss.METRIC_INNER_PRODUCT)
+        if self.config.index_search:
+            faiss.ParameterSpace().set_index_parameters(index, self.config.index_search)
+        if not index.is_trained:
+            index.train(vectors)
+        index.add(vectors)
+        return index
 
     def nearest(self, requests: Requests, history: History, count: int) -> np.ndarray:
         near = self.index.search(self.model.user_vectors(requests, history), count)[1]

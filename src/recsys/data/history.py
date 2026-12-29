@@ -17,10 +17,11 @@ class History:
         order = np.argsort(key, kind="stable")
         self._key = key[order]
         self.row = np.flatnonzero(rows)[order]  # Each event's row in the log.
-        self.item = log.item[self.row]
+        self.user = log.user[self.row]
+        self.item, self.watched, self.time_ms = log.item[self.row], log.watched[self.row], log.time_ms[self.row]
 
     def before(self, requests: Requests, last: int | None = None) -> tuple[np.ndarray, np.ndarray]:
-        """Return start and stop offsets into `item` and `row`, optionally only the `last` events."""
+        """Return start and stop offsets into the event arrays, optionally only the `last` events."""
         user = requests.user.astype(np.int64) * self._span
         start = np.searchsorted(self._key, user)
         stop = np.searchsorted(self._key, user + requests.time)

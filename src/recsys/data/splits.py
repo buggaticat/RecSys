@@ -6,7 +6,7 @@ import io
 import os
 from collections.abc import Iterator
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
@@ -27,6 +27,7 @@ WINDOWS = {
     "randomized_test": (1, 20220429, 20220508),
 }
 REQUIRED = {"user_id", "video_id", "date", "time_ms", "long_view", "is_hate", "is_rand"}
+VIEW_DETAILS = ("play_time_ms", "duration_ms", "tab")  # Read only for models that use them.
 ROW_ID = "impression_id"
 
 
@@ -38,6 +39,9 @@ class Impression:
     time_ms: int
     long_view: int
     not_interested: int = 0  # The person tapped "not interested", which the logs call is_hate.
+    play_ms: int = 0
+    duration_ms: int = 0
+    tab: int = 0
 
 
 @dataclass
@@ -192,12 +196,25 @@ def parse_impression(
     return Impression(user_id, video_id, event_day, time_ms, long_view, not_interested)
 
 
-def read_prepared_split(path: Path, split: str) -> Iterator[tuple[str, Impression]]:
-    """Read prepared impressions with their stable IDs and verify their split."""
+def _with_details(event: Impression, row: dict[str, str], location: str) -> Impression:
+    try:
+        play_ms, duration_ms, tab = (int(row[name]) for name in VIEW_DETAILS)
+    except ValueError as exc:
+        raise ValueError(f"{location}: {', '.join(VIEW_DETAILS)} must be whole numbers.") from exc
+    if min(play_ms, duration_ms, tab) < 0:
+        raise ValueError(f"{location}: {', '.join(VIEW_DETAILS)} cannot be negative.")
+    return replace(event, play_ms=play_ms, duration_ms=duration_ms, tab=tab)
+
+
+def read_prepared_split(path: Path, split: str, details: bool = False) -> Iterator[tuple[str, Impression]]:
+    """Read prepared impressions with their stable IDs and verify their split.
+
+    `details` also reads play time, video length and tab, and requires those columns.
+    """
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream, strict=True)
         header = reader.fieldnames or []
-        missing = (REQUIRED | {ROW_ID}) - set(header)
+        missing = (REQUIRED | {ROW_ID} | set(VIEW_DETAILS if details else ())) - set(header)
         if missing or len(set(header)) != len(header):
             raise ValueError(f"{path.name}: invalid split header. Missing columns: {sorted(missing)}")
         for row in reader:
@@ -205,4 +222,4 @@ def read_prepared_split(path: Path, split: str) -> Iterator[tuple[str, Impressio
             event = parse_impression(row, location, *WINDOWS[split])
             if not row[ROW_ID].strip():
                 raise ValueError(f"{location}: missing impression_id.")
-            yield row[ROW_ID], event
+            yield row[ROW_ID], _with_details(event, row, location) if details else event

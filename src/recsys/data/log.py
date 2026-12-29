@@ -29,6 +29,8 @@ class Log:
     day: np.ndarray
     long_view: np.ndarray
     not_interested: np.ndarray  # Whether the person tapped "not interested" on this showing.
+    watched: np.ndarray  # Play time divided by the video's length. Known only after the view.
+    tab: np.ndarray  # The part of the app that asked for the video.
 
     @property
     def items(self) -> int:
@@ -51,19 +53,22 @@ class Requests:
     user: np.ndarray
     target: np.ndarray
     time: np.ndarray
+    time_ms: np.ndarray
+    tab: np.ndarray
 
     def __len__(self) -> int:
         return len(self.user)
 
     def __getitem__(self, rows: slice | np.ndarray) -> "Requests":
-        return Requests(self.impression_id[rows], self.user[rows], self.target[rows], self.time[rows])
+        return Requests(self.impression_id[rows], self.user[rows], self.target[rows], self.time[rows],
+                        self.time_ms[rows], self.tab[rows])
 
 
 def read_log(splits_dir: Path, catalog_path: Path) -> Log:
     """Load standard train and validation. The test files are never opened."""
     # Only validation impressions are reported one by one, so training IDs are not kept in memory.
     events = ((impression_id if split == VALIDATION else "", event) for split in (TRAIN, VALIDATION)
-              for impression_id, event in read_prepared_split(splits_dir / f"{split}.csv", split))
+              for impression_id, event in read_prepared_split(splits_dir / f"{split}.csv", split, details=True))
     return build_log(events, load_catalog(catalog_path))
 
 
@@ -73,17 +78,18 @@ def build_log(events: Iterable[tuple[str, Impression]], catalog: dict[int, int |
     def columns() -> Iterable[tuple[int, ...]]:
         for impression_id, event in events:
             ids.append(impression_id)
-            yield event.user_id, event.video_id, event.event_day, event.time_ms, event.long_view, event.not_interested
+            yield (event.user_id, event.video_id, event.event_day, event.time_ms, event.long_view,
+                   event.not_interested, event.play_ms, event.duration_ms, event.tab)
 
-    table = np.fromiter(columns(), dtype=np.dtype((np.int64, 6)))
+    table = np.fromiter(columns(), dtype=np.dtype((np.int64, 9)))
     return log_from_columns(np.array(ids, dtype=object), table, catalog)
 
 
 def log_from_columns(ids: np.ndarray, table: np.ndarray, catalog: dict[int, int | None]) -> Log:
-    """Build a log from (user_id, video_id, event_day, time_ms, long_view, not_interested) rows."""
+    """Build a log from rows in the order that `build_log` yields them."""
     if not len(table):
         raise ValueError("The standard logs are empty.")
-    table = table.reshape(-1, 6)
+    table = table.reshape(-1, 9)
     order = np.lexsort((table[:, 3], table[:, 2]))
     ids, table = ids[order], table[order]
     day, time_ms = table[:, 2], table[:, 3]
@@ -107,6 +113,7 @@ def log_from_columns(ids: np.ndarray, table: np.ndarray, catalog: dict[int, int 
         impression_id=ids, user=np.unique(table[:, 0], return_inverse=True)[1],
         item=item, time=time, time_ms=time_ms, day=day, long_view=table[:, 4].astype(bool),
         not_interested=table[:, 5].astype(bool),
+        watched=(table[:, 6] / np.maximum(table[:, 7], 1)).astype(np.float32), tab=table[:, 8].astype(np.int16),
     )
 
 
@@ -117,7 +124,8 @@ def long_view_requests(log: Log, rows: np.ndarray) -> Requests:
 
 def impression_requests(log: Log, rows: np.ndarray) -> Requests:
     """Use every selected impression as a request, whatever its label."""
-    return Requests(log.impression_id[rows], log.user[rows], log.item[rows], log.time[rows])
+    return Requests(log.impression_id[rows], log.user[rows], log.item[rows], log.time[rows], log.time_ms[rows],
+                    log.tab[rows])
 
 
 def day_before(day: int, days: int = 1) -> int:
