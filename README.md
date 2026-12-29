@@ -15,6 +15,12 @@ python -m venv .venv
 
 The extras add NumPy, SciPy, PyTorch, and FAISS for the learned models and FastAPI for the browser demo. The full test suite needs all three.
 
+That installs PyTorch for the processor. To train the two-tower on an NVIDIA card, replace it with the GPU build:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --force-reinstall "torch==2.16.0+cu132" --index-url https://download.pytorch.org/whl/cu132 --extra-index-url https://pypi.org/simple
+```
+
 ## Repository layout
 
 The package has one folder per recommendation stage, on top of shared folders that know nothing about stages. Imports only point down this list, never up.
@@ -25,14 +31,14 @@ The package has one folder per recommendation stage, on top of shared folders th
 | `retrieval` | Channels (`popularity`, `itemcf`, `content`, `two_tower`), exact search, quota merging, and the channel experiment |
 | `filtering` | Hard rules that hide videos between retrieval and pre-ranking: `hard_filter` for one request, `batch` for many |
 | `ranking` | Ranking features and the fine-ranking benchmark |
-| `models` | The two-tower model with its training objectives, the factorization machine, and Adam |
+| `models` | The two-tower model with its training objectives, and the factorization machine |
 | `evaluation` | Recall with paired user bootstrap, GAUC, and nDCG@5 |
 | `data` | Splits, catalog eligibility, the impression log, user history, captions, and topics |
 | `config.py`, `artifacts.py`, `parallel.py` | Settings files, input fingerprints, all-or-nothing run folders, and the shared thread pool |
 
 Tests mirror these folders. Settings files are in `configs/`; popularity and retrieval use one each, and ranking still sets its own in code. Documents are in [`docs/`](docs/README.md).
 
-**To add a retrieval channel,** subclass `Channel` in `retrieval/channels`, implement `fit` and `score`, and register it in `retrieval/benchmark.py`.
+**To add a retrieval channel,** subclass `ScoreChannel` or `VectorChannel` in `retrieval/channels`, implement `fit` and `score` or `nearest`, and register it in `retrieval/benchmark.py`.
 
 **To reuse the two-tower for another stage,** train a separate copy with that stage's objective. Retrieval learns to pick a video from the whole catalog. Pre-ranking can learn from the observed `long_view` labels and score only its candidates:
 
@@ -80,20 +86,19 @@ Recall@100 on 39,132 validation long views. Two days was chosen on April 19–21
 ## Run the retrieval benchmark
 
 ```powershell
-.\.venv\Scripts\recsys.exe benchmark-retrieval --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --config configs/retrieval.yaml --output-dir runs/retrieval-pure-v6
+.\.venv\Scripts\recsys.exe benchmark-retrieval --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --config configs/retrieval.yaml --output-dir runs/retrieval-pure-v7
 ```
 
-Each channel hands over 150 videos, the lists are merged, and the filter hides some. The run adds channels one at a time and reports two recalls: one for a fixed list of 100 videos, which cannot rise just because more videos were fetched, and one for the whole filtered pool that pre-ranking receives. It takes six to eleven minutes. `--channels popularity itemcf` runs a shorter ladder.
+Each channel hands over 150 videos, the lists are merged, and the filter hides some. The run adds channels one at a time and reports two recalls: one for a fixed list of 100 videos, which cannot rise just because more videos were fetched, and one for the whole filtered pool that pre-ranking receives. It took nine minutes with an RTX 4070 laptop GPU. `--channels popularity itemcf` runs a shorter ladder.
 
 - **Settings.** The candidate counts, the filter, ItemCF, and the two-tower read their settings from [`configs/retrieval.yaml`](configs/retrieval.yaml): copy the file, change a value, and pass the copy to `--config`. Content and merging still keep theirs in Python.
 - **Tuning.** Settings and quotas are chosen on April 19–21, the last three training days, separately for every set of channels. Models are then refitted on all of training and scored on validation. Test files stay sealed.
+- **Two-tower.** The user tower reads a person's last 256 long views with a four-layer transformer, then adds the hour, the feed tab, and the time since the last view. The video tower combines ID, creator, categories, tags, length, and upload type. It is designed for KuaiRand-27K: rare videos share ID vectors, and training compares each target with other targets and random videos, corrected for popularity. It uses the GPU when there is one.
 - **Search.** The two-tower's videos are searched with an exact FAISS index, which compares the user with every video. The other channels score every video directly.
 - **Shared rules.** Channels never hide videos themselves. The filter hides videos that are not out yet, were marked "not interested", were long-viewed before, or were shown in the last 24 hours. Requests see only strictly earlier long views. A request with no history gets popularity.
 - **Uncertainty.** Every interval resamples the same users for every run.
 
 ### Channel results on validation
-
-These results are from before the "not interested" rule was added. Applied to the saved pool of all four channels, that rule removes 483 videos across 302 of the 39,132 requests and no video that was then long-viewed, so the recall of that pool stays the same.
 
 **A fixed list of 100,** for comparing channels fairly:
 
@@ -102,9 +107,11 @@ These results are from before the "not interested" rule was added. Applied to th
 | Popularity | 21.43% | | 100 |
 | + ItemCF | 35.31% | +13.88 points (13.39 to 14.34) | ItemCF 100 |
 | + Content | 35.31% | 0 | Content 0 |
-| + Two-tower | **38.43%** | +3.12 points (2.73 to 3.51) | Two-tower 50, ItemCF 50 |
+| + Two-tower | **40.00%** | +4.68 points (4.23 to 5.14) | Two-tower 70, ItemCF 30 |
 
-Hiding every seen video permanently gave 40.11% for the full set, so letting skipped videos return costs 1.68 points (1.41 to 1.96) here. Epochs and slots were tuned again for the new rule.
+The first two-tower, a weighted average with one linear layer, reached 38.43% in the same place and 36.90% alone. The current one gains 1.57 points (1.14 to 1.99) and 2.27 points (1.79 to 2.73).
+
+Letting skipped videos return after a day costs recall here. With the first two-tower it was 1.68 points (1.41 to 1.96) lower than hiding every seen video permanently.
 
 Popularity scores 20.65% when repeats are allowed. Popularity here still counts all of training and then stops, so these gains are measured against a weaker baseline than the current 28.05%. They need rerunning.
 
@@ -114,22 +121,22 @@ Popularity scores 20.65% when repeats are allowed. Popularity here still counts 
 | --- | ---: | ---: | ---: | ---: |
 | Popularity | 150 | 8 | 142 | 24.98% |
 | + ItemCF | 235 | 18 | 216 | 45.26% |
-| + Two-tower, without content | 298 | 20 | 277 | 56.35% |
-| All four | 355 | 21 | 335 | 58.52% |
+| + Two-tower, without content | 305 | 20 | 285 | 58.51% |
+| All four | 363 | 20 | 342 | 60.53% |
 
 Sizes are averages per request. The plan is a pool of 200–300, which fits three channels. People with no history get popularity only, so their pool is at most 150.
 
 | Channel | Alone | Lost if removed from the full set |
 | --- | --- | --- |
 | Popularity | 21.43% | 0.45 points |
-| ItemCF | 34.84% | 1.08 points |
+| ItemCF | 34.84% | 0.38 points |
 | Content | 17.35% | 0 |
-| Two-tower | 36.90% | 3.12 points |
+| Two-tower | 39.17% | 4.68 points |
 
 - **Popularity** gets no slots of its own but still fills short lists, mainly for people with no history.
-- **Content** adds nothing to the fixed list once ItemCF is present. In the pool it adds 57 videos and 2.17 points of recall.
-- **History** decides the gain. People with no earlier long view stay at popularity's 28.32%. People with one to four go from 22.02% to 37.61%.
-- **The biggest hits lose out.** Recall on videos with more than 1,000 training impressions falls from 82.00% to 72.38%, while recall on videos with 101 to 1,000 rises from 0.78% to 30.45%.
+- **Content** adds nothing to the fixed list once ItemCF is present. In the pool it adds 58 videos and 2.02 points of recall.
+- **History** decides the gain. People with no earlier long view stay at popularity's 28.32%. People with one to four go from 22.02% to 41.15%.
+- **The biggest hits lose out.** Recall on videos with more than 1,000 training impressions falls from 82.00% to 74.11%, while recall on videos with 101 to 1,000 rises from 0.78% to 32.37%.
 
 These are offline results on videos that Kuaishou chose to show. In a check on the tuning days, ItemCF also retrieved more of the videos people were shown and did not long-view (20.9%, against 13.3% for popularity), so part of the gain is predicting what gets shown. An online claim would need a live test.
 
