@@ -29,11 +29,12 @@ class PopularityTest(unittest.TestCase):
              (4, 20220422, 12, 1, 0), (99, 20220422, 20, 1, 0)],
         )
 
-    def write_split(self, split: str, rows: list) -> None:
+    def write_split(self, split: str, rows: list, not_interested: tuple[int, ...] = ()) -> None:
+        """Write rows for user 1. `not_interested` lists the row numbers, from 1, that the user rejected."""
         write_csv(
             self.root / f"{split}.csv",
-            ("impression_id", "user_id", "video_id", "date", "time_ms", "long_view", "is_rand"),
-            [(f"{split}:{i}", 1, *row) for i, row in enumerate(rows, 1)],
+            ("impression_id", "user_id", "video_id", "date", "time_ms", "long_view", "is_rand", "is_hate"),
+            [(f"{split}:{i}", 1, *row, int(i in not_interested)) for i, row in enumerate(rows, 1)],
         )
 
     def test_scores_every_earlier_long_view_with_point_in_time_eligibility(self) -> None:
@@ -63,7 +64,7 @@ class PopularityTest(unittest.TestCase):
         # by its own query, so it stays and moves up into the freed slots.
         self.assertEqual(result["targets_hidden_as_seen"], 2)
         self.assertEqual(result["hits"], 1)
-        self.assertEqual(result["mean_removed_by_rule"], {"unavailable": 2 / 5, "seen": 14 / 5})
+        self.assertEqual(result["mean_removed_by_rule"], {"unavailable": 2 / 5, "not_interested": 0, "seen": 14 / 5})
 
     def test_a_skipped_video_returns_after_the_wait_but_a_long_viewed_one_does_not(self) -> None:
         day = 24 * 60 * 60 * 1000
@@ -75,6 +76,17 @@ class PopularityTest(unittest.TestCase):
                 result = benchmark_popularity(self.root, self.catalog, self.root / f"run-{hours}",
                                               settings(hide_seen=True, skipped_return_hours=hours))
                 self.assertEqual((result["hits"], result["targets_hidden_as_seen"]), (hits, 2 - hits))
+
+    def test_a_rejected_video_never_returns_even_when_repeats_are_allowed(self) -> None:
+        day = 24 * 60 * 60 * 1000
+        self.write_split("standard_train", [(1, 20220421, 1, 0, 0), (2, 20220421, 1, 0, 0)], not_interested=(1,))
+        self.write_split("standard_validation", [(1, 20220422, 1 + day, 1, 0), (2, 20220422, 1 + day, 1, 0)])
+        for hide_seen in (True, False):
+            with self.subTest(hide_seen=hide_seen):
+                result = benchmark_popularity(self.root, self.catalog, self.root / f"run-{hide_seen}",
+                                              settings(hide_seen=hide_seen))
+                # Both were skipped a day ago. Only video 2 was not rejected, so only it comes back.
+                self.assertEqual((result["hits"], result["mean_removed_by_rule"]["not_interested"]), (1, 1.0))
 
     def test_rejects_randomized_validation_without_output(self) -> None:
         self.write_split("standard_validation", [(1, 20220422, 1, 1, 1)])

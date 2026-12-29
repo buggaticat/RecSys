@@ -26,8 +26,8 @@ class RankingBenchmarkTest(unittest.TestCase):
                 with (root / f"{name}.csv").open("w", encoding="utf-8", newline="") as stream:
                     writer = csv.writer(stream)
                     writer.writerow(("impression_id", "user_id", "video_id", "tab", "duration_ms", "long_view",
-                                     "date", "time_ms", "is_rand", "play_time_ms", "is_like"))
-                    writer.writerows((f"{name}:{i}", *row, day, 1234, 0, "unused", "unused")
+                                     "date", "time_ms", "is_rand", "play_time_ms", "is_like", "is_hate"))
+                    writer.writerows((f"{name}:{i}", *row, day, 1234, 0, "unused", "unused", 0)
                                      for i, row in enumerate(rows))
             for name in ("standard_test", "randomized_test"):
                 (root / f"{name}.csv").write_text("invalid and sealed\n", encoding="utf-8")

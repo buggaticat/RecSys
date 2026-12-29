@@ -22,8 +22,8 @@ class EmptyProfileFeedTest(unittest.TestCase):
     def write_split(self, split: str, rows: list) -> None:
         write_csv(
             self.root / f"{split}.csv",
-            ("impression_id", "user_id", "video_id", "date", "time_ms", "long_view", "is_rand"),
-            [(f"{split}:{i}", 1, *row) for i, row in enumerate(rows, 1)],
+            ("impression_id", "user_id", "video_id", "date", "time_ms", "long_view", "is_rand", "is_hate"),
+            [(f"{split}:{i}", 1, *row, 0) for i, row in enumerate(rows, 1)],
         )
 
     def test_empty_feed_filters_dates_and_returns_stable_unique_results(self) -> None:

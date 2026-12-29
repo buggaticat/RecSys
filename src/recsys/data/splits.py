@@ -26,7 +26,7 @@ WINDOWS = {
     "standard_test": (0, 20220429, 20220508),
     "randomized_test": (1, 20220429, 20220508),
 }
-REQUIRED = {"user_id", "video_id", "date", "time_ms", "long_view", "is_rand"}
+REQUIRED = {"user_id", "video_id", "date", "time_ms", "long_view", "is_hate", "is_rand"}
 ROW_ID = "impression_id"
 
 
@@ -37,6 +37,7 @@ class Impression:
     event_day: int
     time_ms: int
     long_view: int
+    not_interested: int = 0  # The person tapped "not interested", which the logs call is_hate.
 
 
 @dataclass
@@ -177,6 +178,7 @@ def parse_impression(
         event_day = int(row["date"])
         is_rand = int(row["is_rand"])
         long_view = int(row["long_view"])
+        not_interested = int(row["is_hate"])
     except ValueError as exc:
         raise ValueError(f"{location}: invalid numeric or YYYYMMDD date value.") from exc
     if not first_day <= event_day <= last_day:
@@ -185,9 +187,9 @@ def parse_impression(
         raise ValueError(f"{location}: IDs must be nonnegative and time_ms must be positive.")
     if is_rand != exposure:
         raise ValueError(f"{location}: is_rand must be {exposure} for this file.")
-    if long_view not in (0, 1):
-        raise ValueError(f"{location}: long_view must be 0 or 1.")
-    return Impression(user_id, video_id, event_day, time_ms, long_view)
+    if long_view not in (0, 1) or not_interested not in (0, 1):
+        raise ValueError(f"{location}: long_view and is_hate must be 0 or 1.")
+    return Impression(user_id, video_id, event_day, time_ms, long_view, not_interested)
 
 
 def read_prepared_split(path: Path, split: str) -> Iterator[tuple[str, Impression]]:

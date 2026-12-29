@@ -2,7 +2,7 @@
 
 import unittest
 
-from recsys.filtering.hard_filter import HOUR_MS, filter_candidates, hidden_as_seen
+from recsys.filtering.hard_filter import HOUR_MS, filter_candidates, hidden_as_not_interested, hidden_as_seen
 
 
 class FilteringTest(unittest.TestCase):
@@ -28,6 +28,13 @@ class FilteringTest(unittest.TestCase):
             with self.subTest(hour=hour):
                 self.assertEqual(hidden_as_seen(skipped_twice, (20220410 + hour // 24, hour * HOUR_MS), 24), hidden)
         self.assertTrue(hidden_as_seen(skipped_twice, (20220430, 480 * HOUR_MS), None))
+
+    def test_a_rejected_video_never_returns(self) -> None:
+        rejected_at = (20220410, 5)
+        for now, hidden in (((20220410, 4), False), ((20220410, 5), False), ((20220410, 6), True), ((20220430, 0), True)):
+            with self.subTest(now=now):
+                self.assertEqual(hidden_as_not_interested(rejected_at, now), hidden)
+        self.assertFalse(hidden_as_not_interested(None, (20220430, 0)))
 
     def test_a_long_viewed_video_never_returns(self) -> None:
         watched_then_skipped = [((20220410, 0), True), ((20220410, 1), False)]

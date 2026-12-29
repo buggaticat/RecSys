@@ -40,6 +40,14 @@ def filter_candidates(
     return FilterResult(kept, removed)
 
 
+def hidden_as_not_interested(rejected_at: Timestamp | None, now: Timestamp) -> bool:
+    """Say whether a person has already rejected one video, which hides it from them for good.
+
+    ``rejected_at`` is the first showing they marked "not interested", or None if there is none.
+    """
+    return rejected_at is not None and rejected_at < now
+
+
 def hidden_as_seen(showings: Iterable[Showing], now: Timestamp, skipped_return_hours: float | None) -> bool:
     """Say whether a person's earlier showings of one video hide it from them now.
 

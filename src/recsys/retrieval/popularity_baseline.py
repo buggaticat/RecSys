@@ -9,7 +9,7 @@ from pathlib import Path
 from recsys.artifacts import InputFiles, publish_directory, require_new, write_json
 from recsys.data.catalog import Timestamp, eligible_video, load_catalog
 from recsys.data.splits import TRAIN, VALIDATION, Impression, read_prepared_split
-from recsys.filtering.hard_filter import Showing, filter_candidates, hidden_as_seen
+from recsys.filtering.hard_filter import Showing, filter_candidates, hidden_as_not_interested, hidden_as_seen
 from recsys.retrieval.recent_popularity import RecentPopularity
 
 REPORT_K = (100, 200, 300)
@@ -54,6 +54,7 @@ def benchmark_popularity(splits_dir: Path, catalog_path: Path, output_dir: Path,
     first_seen: dict[int, Timestamp] = {}
     # Every showing, by user and video.
     shown: defaultdict[int, defaultdict[int, list[Showing]]] = defaultdict(lambda: defaultdict(list))
+    rejected: defaultdict[int, dict[int, Timestamp]] = defaultdict(dict)  # First "not interested", by user and video.
     train_rows = 0
     for train_rows, (_, event) in enumerate(read_prepared_split(paths[TRAIN], TRAIN), start=1):
         timestamp = (event.event_day, event.time_ms)
@@ -62,6 +63,8 @@ def benchmark_popularity(splits_dir: Path, catalog_path: Path, output_dir: Path,
         if event.long_view:
             long_views.append((timestamp, event.video_id))
         _observe(first_seen, event)
+        if event.not_interested:
+            _observe(rejected[event.user_id], event)
         if config.hide_seen:
             shown[event.user_id][event.video_id].append((timestamp, bool(event.long_view)))
     if not train_rows:
@@ -75,6 +78,8 @@ def benchmark_popularity(splits_dir: Path, catalog_path: Path, output_dir: Path,
     ):
         timestamp = (event.event_day, event.time_ms)
         _observe(first_seen, event)
+        if event.not_interested:
+            _observe(rejected[event.user_id], event)
         if config.hide_seen:
             shown[event.user_id][event.video_id].append((timestamp, bool(event.long_view)))
         if event.long_view:
@@ -92,7 +97,7 @@ def benchmark_popularity(splits_dir: Path, catalog_path: Path, output_dir: Path,
             writer.writerow(("video_id", "training_long_views"))
             writer.writerows((video_id, popularity.counts[video_id]) for video_id in popularity.ranked())
         results = _evaluate(
-            queries, popularity, catalog, first_seen, shown if config.hide_seen else None,
+            queries, popularity, catalog, first_seen, rejected, shown if config.hide_seen else None,
             config.skipped_return_hours, training_videos, config.pool_size, pending / "validation_predictions.csv",
         )
         inputs.check_unchanged()
@@ -117,14 +122,15 @@ def benchmark_popularity(splits_dir: Path, catalog_path: Path, output_dir: Path,
     return report
 
 
-def _observe(first_seen: dict[int, Timestamp], event: Impression) -> None:
+def _observe(first: dict[int, Timestamp], event: Impression) -> None:
+    """Keep the earliest time at which each video had this kind of event."""
     timestamp = (event.event_day, event.time_ms)
-    first_seen[event.video_id] = min(first_seen.get(event.video_id, timestamp), timestamp)
+    first[event.video_id] = min(first.get(event.video_id, timestamp), timestamp)
 
 
 def _evaluate(
     queries: list[tuple[str, Impression]], popularity: RecentPopularity,
-    catalog: dict[int, int | None], first_seen: dict[int, Timestamp],
+    catalog: dict[int, int | None], first_seen: dict[int, Timestamp], rejected: Mapping[int, dict[int, Timestamp]],
     shown: Mapping[int, Mapping[int, list[Showing]]] | None, skipped_return_hours: float | None,
     training_videos: set[int], k: int, predictions_path: Path,
 ) -> dict:
@@ -139,7 +145,11 @@ def _evaluate(
         timestamp = (event.event_day, event.time_ms)
         target = event.video_id
         popularity.move_to(timestamp)
-        rules = {"unavailable": lambda video_id: not eligible_video(video_id, timestamp, catalog, first_seen)}
+        rejections = rejected.get(event.user_id, {})
+        rules = {
+            "unavailable": lambda video_id: not eligible_video(video_id, timestamp, catalog, first_seen),
+            "not_interested": lambda video_id: hidden_as_not_interested(rejections.get(video_id), timestamp),
+        }
         if shown is not None:
             showings = shown[event.user_id]
             rules["seen"] = lambda video_id: hidden_as_seen(

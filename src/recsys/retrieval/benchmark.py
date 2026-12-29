@@ -28,9 +28,9 @@ from recsys.retrieval.tuning import EpochSearch, GridSearch, Search
 CHANNELS = ("popularity", "itemcf", "content", "two_tower")
 RULES = (
     "`recall` compares every run at one fixed list size, k. `pool` is everything the channels hand over, "
-    "merged and then filtered, so it grows with each channel. The filter hides videos that are not out yet, "
-    "were long-viewed before, or were shown within skipped_return_hours, unless the run says repeats are "
-    "allowed. History is strictly earlier than the request. Settings and quotas are chosen "
+    "merged and then filtered, so it grows with each channel. The filter hides videos that are not out yet or "
+    "were marked not interested. It also hides videos that were long-viewed before or shown within "
+    "skipped_return_hours, unless the run says repeats are allowed. History is strictly earlier than the request. Settings and quotas are chosen "
     "on the last training days, then models are refitted on all of training."
 )
 

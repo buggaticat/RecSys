@@ -33,8 +33,8 @@ class BenchmarkTest(unittest.TestCase):
 
     def write_split(self, split: str, rows: list) -> None:
         write_csv(self.root / f"{split}.csv",
-                   ("impression_id", "user_id", "video_id", "date", "time_ms", "long_view", "is_rand"),
-                   [(f"{split}:{i}", *row) for i, row in enumerate(rows)])
+                   ("impression_id", "user_id", "video_id", "date", "time_ms", "long_view", "is_rand", "is_hate"),
+                   [(f"{split}:{i}", *row, 0) for i, row in enumerate(rows)])
 
     def write_topics(self, videos: range) -> None:
         levels = [f"category_{level}{suffix}" for suffix in ("", "_prob") for level in range(1, 5)]

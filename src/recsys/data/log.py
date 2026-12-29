@@ -28,6 +28,7 @@ class Log:
     time_ms: np.ndarray  # The clock time, for measuring gaps. Use `time` to say what came first.
     day: np.ndarray
     long_view: np.ndarray
+    not_interested: np.ndarray  # Whether the person tapped "not interested" on this showing.
 
     @property
     def items(self) -> int:
@@ -69,20 +70,20 @@ def read_log(splits_dir: Path, catalog_path: Path) -> Log:
 def build_log(events: Iterable[tuple[str, Impression]], catalog: dict[int, int | None]) -> Log:
     ids: list[str] = []
 
-    def columns() -> Iterable[tuple[int, int, int, int, int]]:
+    def columns() -> Iterable[tuple[int, ...]]:
         for impression_id, event in events:
             ids.append(impression_id)
-            yield event.user_id, event.video_id, event.event_day, event.time_ms, event.long_view
+            yield event.user_id, event.video_id, event.event_day, event.time_ms, event.long_view, event.not_interested
 
-    table = np.fromiter(columns(), dtype=np.dtype((np.int64, 5)))
+    table = np.fromiter(columns(), dtype=np.dtype((np.int64, 6)))
     return log_from_columns(np.array(ids, dtype=object), table, catalog)
 
 
 def log_from_columns(ids: np.ndarray, table: np.ndarray, catalog: dict[int, int | None]) -> Log:
-    """Build a log from (user_id, video_id, event_day, time_ms, long_view) rows."""
+    """Build a log from (user_id, video_id, event_day, time_ms, long_view, not_interested) rows."""
     if not len(table):
         raise ValueError("The standard logs are empty.")
-    table = table.reshape(-1, 5)
+    table = table.reshape(-1, 6)
     order = np.lexsort((table[:, 3], table[:, 2]))
     ids, table = ids[order], table[order]
     day, time_ms = table[:, 2], table[:, 3]
@@ -105,6 +106,7 @@ def log_from_columns(ids: np.ndarray, table: np.ndarray, catalog: dict[int, int 
         video_ids=video_ids, available_from=np.minimum(by_upload, first_seen + 1),
         impression_id=ids, user=np.unique(table[:, 0], return_inverse=True)[1],
         item=item, time=time, time_ms=time_ms, day=day, long_view=table[:, 4].astype(bool),
+        not_interested=table[:, 5].astype(bool),
     )
 
 

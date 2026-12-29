@@ -8,7 +8,7 @@ from pathlib import Path
 
 from recsys.data.splits import prepare_splits
 
-FIELDS = ["user_id", "video_id", "date", "time_ms", "long_view", "is_rand", "tab"]
+FIELDS = ["user_id", "video_id", "date", "time_ms", "long_view", "is_hate", "is_rand", "tab"]
 EARLY = "log_standard_4_08_to_4_21_pure.csv"
 LATE = "log_standard_4_22_to_5_08_pure.csv"
 RANDOM = "log_random_4_22_to_5_08_pure.csv"
@@ -35,7 +35,7 @@ class PrepareSplitsTest(unittest.TestCase):
             writer = csv.writer(stream)
             writer.writerow(FIELDS)
             writer.writerows(
-                (user, video, day, 1650000000000, label, exposure, 7)
+                (user, video, day, 1650000000000, label, 0, exposure, 7)
                 for user, video, day, label, exposure in rows
             )
 
@@ -66,6 +66,12 @@ class PrepareSplitsTest(unittest.TestCase):
             manifest["sources"][EARLY]["sha256"],
             hashlib.sha256((self.raw / EARLY).read_bytes()).hexdigest(),
         )
+
+    def test_rejects_a_log_without_the_not_interested_column(self) -> None:
+        path = self.raw / EARLY
+        path.write_text(path.read_text(encoding="utf-8").replace("is_hate", "other"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "missing required columns: is_hate"):
+            prepare_splits(self.raw, self.output)
 
     def test_invalid_row_leaves_no_published_output(self) -> None:
         for row, error in (
