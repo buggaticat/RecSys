@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RecSys: Your feed</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" type="module"></script>
+</head>
+<body class="starting">
+<header class="bar">
+  <h1 class="brand"><button id="home" type="button"><svg viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg><span class="sr">Back to </span>RecSys<span class="sr"> home</span></button></h1>
+  <nav aria-label="Feed controls">
+    <button id="open-interests" type="button">Interests <span id="interest-count" hidden></span></button>
+    <button id="new-viewer" type="button">New viewer</button>
+  </nav>
+  <ul id="active-interests" aria-label="Active interests"></ul>
+  <div class="about">
+    <ul class="keys" aria-label="Keyboard shortcuts">
+      <li><kbd>↑</kbd><kbd>↓</kbd>Move</li>
+      <li><kbd>Space</kbd>Pause</li>
+      <li><kbd>L</kbd>Like</li>
+    </ul>
+    <p>KuaiRand has no footage, so each video is a text poster with a clock running at 4× speed.</p>
+  </div>
+</header>
+
+<div class="step">
+  <button id="previous" type="button" aria-label="Previous video"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+  <button id="next" type="button" aria-label="Next video"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+</div>
+
+<main id="feed" tabindex="0" aria-label="Video feed"></main>
+
+<dialog id="welcome" aria-labelledby="welcome-title">
+  <h2 id="welcome-title" tabindex="-1">What do you want to watch?</h2>
+  <p class="lead">Pick a few topics, or skip and start with what’s popular. You can change this any time.</p>
+  <p class="hint">A demo recommender on the KuaiRand dataset. It has no footage, so each video is a text poster.</p>
+  <div class="slot"></div>
+  <div class="actions"><button class="primary" type="button" data-close>Start with popular videos</button></div>
+</dialog>
+
+<dialog id="interests" aria-labelledby="interests-title">
+  <h2 id="interests-title" tabindex="-1">Your interests</h2>
+  <div class="slot"></div>
+  <div class="actions"><button class="primary" type="button" data-close>Done</button></div>
+</dialog>
+
+<dialog id="why" aria-labelledby="why-title">
+  <h2 id="why-title">Why this video</h2>
+  <div id="why-body"></div>
+  <div class="actions"><button class="primary" type="button" data-close>Close</button></div>
+</dialog>
+
+<div id="editor" hidden>
+  <label for="phrase">Search topics</label>
+  <input id="phrase" type="text" maxlength="200" autocomplete="off" placeholder="Try basketball or 篮球" aria-describedby="phrase-hint">
+  <p class="hint" id="phrase-hint">In English or <span lang="zh-Hans">中文</span>. Enter adds the first match.</p>
+  <div id="matches" aria-live="polite"></div>
+  <p class="label" id="ideas-label">Popular topics</p>
+  <div id="ideas" class="chips" role="group" aria-labelledby="ideas-label"></div>
+  <div id="chosen-block">
+    <p class="hint" id="chosen-hint"></p>
+    <ul id="chosen" aria-label="Your interests"></ul>
+  </div>
+</div>
+
+<div id="toast" role="status"><span></span><button type="button" hidden></button></div>
+
+<template id="card">
+  <article class="card" inert>
+    <div class="frame">
+      <div class="poster"><div class="drift" aria-hidden="true"></div></div>
+      <h2 class="title"></h2>
+      <svg class="paused" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+      <div class="meta">
+        <button class="reason" type="button"></button>
+        <p class="creator"><i class="avatar" aria-hidden="true"></i><span></span><small></small></p>
+        <p class="caption"></p>
+        <button class="more" type="button" aria-expanded="false" hidden>more</button>
+        <p class="tags"></p>
+      </div>
+      <div class="rail">
+        <button class="like" type="button" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 21C5 15.500 2.500 12 2.500 8.300A5 5 0 0 1 12 6.200a5 5 0 0 1 9.500 2.100C21.500 12 19 15.500 12 21z"/></svg><span>Like</span></button>
+        <button class="skip" type="button"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m5.700 5.700 12.600 12.600"/></svg><span>Not for me</span></button>
+        <button class="info" type="button"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.200v.100"/></svg><span>Why</span></button>
+      </div>
+      <div class="playback">
+        <button class="pause" type="button" aria-pressed="false" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="bars" d="M7 5h3.500v14H7zM13.500 5H17v14h-3.500z"/><path class="play" d="M8 5v14l11-7z"/></svg></button>
+        <span class="clock"></span>
+        <span class="speed" title="There is no footage, so the clock is simulated and runs at 4× speed.">4×</span>
+        <span class="counted" role="status"></span>
+        <div class="track"><i class="fill"></i><i class="mark"></i></div>
+      </div>
+    </div>
+  </article>
+</template>
+</body>
+</html>

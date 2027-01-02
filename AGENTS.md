@@ -41,3 +41,9 @@ Update `PROJECT_JOURNAL.md` after meaningful decisions, experiments, failed atte
 ## Shared workspace
 
 At the start of work, read `C:\Agents\AGENTS.md`, `C:\Agents\context\about-sean.md`, and `C:\Agents\context\recent.md` if the shared workspace is available. Follow its record and commit guidance. Keep project facts in this repository. Explain the reasons for material SWE and ML choices in handoffs.
+
+## Browser demo page
+
+- The page in `src/recsys/demo/static` is plain HTML, CSS, and JavaScript with no build step, framework, or downloaded assets. Keep the text-poster design and refine it instead of restyling it.
+- For visual work, invoke the `frontend-design` skill by name (`/frontend-design` in Claude Code, `$frontend-design` in Codex). Check each change in a real browser at phone and desktop sizes before keeping it.
+- The skill is a reviewed copy of [anthropics/skills](https://github.com/anthropics/skills/tree/41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f/skills/frontend-design) at commit `41bbe19`, kept in `.claude/skills/` and `.agents/skills/`. Update both copies by hand after reading the upstream diff. Read every file of any other skill before adding it the same way, and skip any that bundles scripts, hooks, or an installer.

@@ -3,7 +3,6 @@
 import csv
 import hashlib
 from datetime import date
-from itertools import islice
 import json
 from pathlib import Path
 
@@ -17,10 +16,25 @@ TRAIN_END = WINDOWS[TRAIN][2]
 def empty_profile_feed(
     splits_dir: Path, catalog_path: Path, popularity_run: Path, as_of: date, limit: int = 10
 ) -> dict:
-    """Reuse fitted popularity and evaluate eligibility at the start of an event day."""
-    day = int(as_of.strftime("%Y%m%d"))
+    """Return the most popular eligible videos for a viewer with no profile."""
     if limit < 1:
         raise ValueError("Feed limit must be positive.")
+    ranked = eligible_popularity(splits_dir, catalog_path, popularity_run, as_of)
+    items = [
+        {"video_id": video_id, "training_long_views": score}
+        for video_id, score in ranked[:limit]
+    ]
+    return {
+        "as_of": as_of.isoformat(), "source": "popularity", "requested": limit,
+        "returned": len(items), "shortfall": limit - len(items), "items": items,
+    }
+
+
+def eligible_popularity(
+    splits_dir: Path, catalog_path: Path, popularity_run: Path, as_of: date
+) -> list[tuple[int, int]]:
+    """Rank all videos eligible at the start of an event day by fitted popularity."""
+    day = int(as_of.strftime("%Y%m%d"))
     if day <= TRAIN_END:
         raise ValueError("Feed date must be after the popularity training window (2022-04-21).")
 
@@ -43,19 +57,11 @@ def empty_profile_feed(
 
     order = sorted(scores, key=lambda video_id: (-scores[video_id], video_id))
     request = (day, 0)
-    eligible = (
-        video_id for video_id in order
+    return [
+        (video_id, scores[video_id]) for video_id in order
         if (catalog[video_id] is None or catalog[video_id] <= day)
         and eligible_video(video_id, request, catalog, first_seen)
-    )
-    items = [
-        {"video_id": video_id, "training_long_views": scores[video_id]}
-        for video_id in islice(eligible, limit)
     ]
-    return {
-        "as_of": as_of.isoformat(), "source": "popularity", "requested": limit,
-        "returned": len(items), "shortfall": limit - len(items), "items": items,
-    }
 
 
 def _validate_bundle(run: Path, train: Path, catalog: Path) -> dict:
