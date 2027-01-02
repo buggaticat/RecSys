@@ -173,28 +173,46 @@ Open the printed address. The first three commands are one-time setup, and only 
 
 ## Run the ranking benchmark
 
-The CPU factorization machine predicts `long_view` from five categorical fields: user, video, author, feed tab, and a video-duration decile. It learns the duration cutoffs and category vocabularies from standard training only. Unknown categories use reserved field-specific slots. The comparator is the training video long-view rate smoothed toward the global rate with 20 prior impressions.
+The CPU factorization machine (FM) predicts `long_view` from five categorical fields: user, video, author, feed tab, and a video-duration decile. It learns the duration cutoffs and category vocabularies from standard training only. Unknown categories use reserved field-specific slots.
+
+It is compared with two popularity scores. **Smoothed popularity** is the video's training long-view rate, pulled toward the overall rate with 20 prior impressions. **Tab-aware popularity** adds how far the tab's log-odds of a long view sit from the overall log-odds, so it also knows the tab.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[ranking]"
-.\.venv\Scripts\recsys.exe benchmark-ranking --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --output-dir runs/ranking-pure-v1
+.\.venv\Scripts\recsys.exe benchmark-ranking --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --output-dir runs/ranking-pure-v3
 ```
 
-Both methods score every standard validation impression in source order, including repeat exposures. The benchmark uses stable source-order tie breaking for nDCG@5 and half-credit for tied scores in AUC. nDCG@5 averages all users, with zero for users without positives. GAUC averages users with both classes, weighted by their positive counts. The selection metric is the mean of GAUC and nDCG@5. Validation selects the retained epoch. Test logs stay sealed. [TechJam protocol](https://github.com/TimSeah/TikTokTechJam2026/blob/main/docs/problem_statement.md#24-available-resources--data) · [Starter-kit details](https://github.com/DhairyaKakkar/TikTok-TechJam-2026/blob/main/NOTES_STARTER_KIT.md)
+Every method scores every standard validation impression, including repeat exposures. The metrics are reported for two kinds of list:
 
-A completed run writes `metrics.json` with hyperparameters, input hashes, per-epoch metrics, validation slices, and paired user-bootstrap intervals. It saves the model arrays and encoder in `factorization_machine.npz`, and one row per impression in `validation_predictions.csv`. Use a new output directory for every run. These are logged-impression metrics and describe a different evaluation population from the retrieval Recall@100 benchmark.
+- **User and tab** decides the best epoch and which model wins. A list is what one person saw on one tab.
+- **User** is kept to compare with TechJam. A list is everything one person saw. About 40% of validation users saw several tabs, and among the five largest tabs the long-view rate runs from 3.5% (tab 0) to 46% (tab 4), so a model scores well here just by knowing the tab.
+
+GAUC averages the lists that have both classes, weighted by their positive counts, with half credit for tied scores. nDCG@5 averages all lists, with zero for lists without positives and ties kept in source order. The mean of the two is the selection metric. Test logs stay sealed. [TechJam protocol](https://github.com/TimSeah/TikTokTechJam2026/blob/main/docs/problem_statement.md#24-available-resources--data) · [Starter-kit details](https://github.com/DhairyaKakkar/TikTok-TechJam-2026/blob/main/NOTES_STARTER_KIT.md)
+
+A completed run writes `metrics.json` with hyperparameters, input hashes, per-epoch metrics, validation slices, and paired user-bootstrap intervals. The user-and-tab results are under `by_user_tab`. It saves the model arrays and encoder in `factorization_machine.npz`, and one row per impression in `validation_predictions.csv`. Use a new output directory for every run. These are logged-impression metrics and describe a different evaluation population from the retrieval Recall@100 benchmark.
 
 ### KuaiRand-Pure validation result
 
-The seed-0 run trained on 1,141,112 impressions and scored all 124,909 validation impressions from 22,377 users. It selected epoch 7 of 11 and finished in 104 seconds on CPU.
+The seed-0 run trained on 1,141,112 impressions and scored all 124,909 validation impressions from 22,377 users. It selected epoch 7 of 11 and finished in 88 seconds on CPU.
 
-| Model | GAUC | nDCG@5 | Mean |
-| --- | ---: | ---: | ---: |
-| Smoothed item popularity | 0.6387 | 0.5227 | 0.5807 |
-| Local factorization machine | 0.6671 | 0.5358 | 0.6015 |
-| Published TechJam validation reference | 0.6674 | 0.5357 | 0.6016 |
+| Lists | Model | GAUC | nDCG@5 | Mean |
+| --- | --- | ---: | ---: | ---: |
+| **User and tab** (34,173) | Popularity, smoothed or tab-aware | 0.5998 | 0.4186 | 0.5092 |
+| | Factorization machine | **0.6140** | **0.4221** | **0.5180** |
+| **User** (22,377) | Smoothed popularity | 0.6387 | 0.5227 | 0.5807 |
+| | Tab-aware popularity | 0.6560 | 0.5309 | 0.5935 |
+| | Factorization machine | 0.6671 | 0.5358 | 0.6015 |
+| | Published TechJam validation reference | 0.6674 | 0.5357 | 0.6016 |
 
-The local model improved the mean by **0.0207**, with a **95% paired user-bootstrap interval of +0.0184 to +0.0232** for the fixed checkpoint on this validation set. Those intervals describe the observed validation population after epoch selection. The overall gain did not hold on every surface. Tab 4 had validation nDCG@5 of 0.5457 for the FM and 0.5467 for popularity across 7,877 impressions. The [run metrics](runs/ranking-pure-v1/metrics.json) contain all duration and surface slices. All 124,909 logits reproduced from the saved weights and encoder. [Published TechJam reference](https://github.com/TimSeah/TikTokTechJam2026/blob/main/docs/problem_statement.md#24-available-resources--data)
+| Gain of the factorization machine in the mean | Difference | 95% paired user-bootstrap interval |
+| --- | ---: | ---: |
+| **User and tab, over popularity** | **+0.0088** | +0.0063 to +0.0112 |
+| User, over tab-aware popularity | +0.0080 | +0.0057 to +0.0103 |
+| User, over smoothed popularity | +0.0207 | +0.0184 to +0.0232 |
+
+**The model adds about 0.009 over popularity.** The +0.0207 reported earlier was mostly credit for knowing the tab. The two popularity scores tie on user-and-tab lists because the tab shift is the same for every video in a list. Compare values only between rows with the same kind of list, because shorter lists change the scale.
+
+The gain does not hold everywhere. On user-and-tab lists, popularity has the higher GAUC on tab 4 (by 0.0044 across 7,877 impressions), on videos of 18 to 30 seconds (0.0072 across 13,339), and on videos up to 7 seconds (0.0500 across 1,026). Slices have no intervals. The intervals above describe the fixed checkpoint on the same validation set that chose the epoch. The [run metrics](runs/ranking-pure-v3/metrics.json) contain all slices. [Published TechJam reference](https://github.com/TimSeah/TikTokTechJam2026/blob/main/docs/problem_statement.md#24-available-resources--data)
 
 ## Compare the re-rankers
 

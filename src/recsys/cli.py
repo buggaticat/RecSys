@@ -96,7 +96,12 @@ def _run_benchmark_ranking(args: argparse.Namespace) -> dict:
         from recsys.ranking.benchmark import RankingConfig, benchmark_ranking
     report = benchmark_ranking(args.splits_dir, args.catalog, args.output_dir,
                                RankingConfig(epochs=args.epochs, seed=args.seed))
-    return {key: report[key] for key in ("best_epoch", "validation", "paired_user_bootstrap", "elapsed_seconds")}
+    by_tab = report["by_user_tab"]
+    return {
+        "best_epoch": report["best_epoch"],
+        "by_user_tab": {key: by_tab[key] for key in ("validation", "paired_user_bootstrap")},
+        **{key: report[key] for key in ("validation", "paired_user_bootstrap", "elapsed_seconds")},
+    }
 
 
 def _add_score_candidates(commands: argparse._SubParsersAction) -> None:
