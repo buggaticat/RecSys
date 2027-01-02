@@ -28,18 +28,12 @@ The package has one folder per recommendation stage, on top of shared folders th
 | Folder in `src/recsys` | What it holds |
 | --- | --- |
 | `demo`, `serving` | The browser demo and the request-time feed |
-| `retrieval` | Channels (`popularity`, `itemcf`, `content`, `two_tower`), exact search, quota merging, and the channel experiment |
-| `filtering` | Hard rules that hide videos between retrieval and pre-ranking: `hard_filter` for one request, `batch` for many |
-| `ranking` | The factorization machine benchmark, and the LightGBM rankers with their watch-history inputs |
-| `re_ranking` | MMR, DPP, and SSD, how alike two videos are, and the comparison between them |
-| `models` | The two-tower model with its training objectives, and the factorization machine |
-| `evaluation` | Recall with paired user bootstrap, GAUC, and nDCG@5 |
-| `data` | Splits, catalog eligibility, the impression log, user history, captions, and topics |
-| `config.py`, `artifacts.py`, `parallel.py` | Settings files, input fingerprints, all-or-nothing run folders, and the shared thread pool |
+| `retrieval`, `filtering`, `ranking`, `re_ranking` | One folder per stage. Pre-ranking gets one when it is built |
+| `models`, `evaluation`, `data` | Shared by every stage: trainable models, metrics, and everything that reads KuaiRand |
 
-Tests mirror these folders. Settings files are in `configs/`; popularity, retrieval, LightGBM ranking, and re-ranking use one each, and the factorization machine still sets its own in code. Documents are in [`docs/`](docs/README.md).
+**[docs/architecture.md](docs/architecture.md) says what every file does**, which command runs it, and where to make common changes. Tests mirror these folders, and settings files are in `configs/`.
 
-**To add a retrieval channel,** subclass `ScoreChannel` or `VectorChannel` in `retrieval/channels`, implement `fit` and `score` or `nearest`, and register it in `retrieval/benchmark.py`.
+**To add a retrieval channel,** subclass `ScoreChannel` or `VectorChannel` in `retrieval/channels`, implement `fit` and `score` or `nearest`, and register it in `retrieval/channel_benchmark.py`.
 
 **To reuse the two-tower for another stage,** train a separate copy with that stage's objective. Retrieval learns to pick a video from the whole catalog. Pre-ranking can learn from the observed `long_view` labels and score only its candidates:
 
@@ -216,10 +210,10 @@ The gain does not hold everywhere. On user-and-tab lists, popularity has the hig
 
 ### LightGBM on watch history
 
-`benchmark-lightgbm` trains gradient-boosted trees on 28 inputs: the tab and hour, facts about the video, and counts of what the video, its creator, and the person did earlier. Raw user, video, and creator IDs are left out. It compares two objectives on the same inputs and the same 20 tuning tries: `binary` predicts the chance of a long view, and `lambdarank` learns which showings belong higher in a list. Settings are in [`configs/ranking.yaml`](configs/ranking.yaml) and are chosen on April 19–21.
+`benchmark-lightgbm` trains gradient-boosted trees on 28 inputs: the tab and hour, facts about the video, and counts of what the video, its creator, and the person did earlier. Raw user, video, and creator IDs are left out. It compares two objectives on the same inputs and the same 20 tuning tries: `binary` predicts the chance of a long view, and `lambdarank` learns which showings belong higher in a list. Settings are in [`configs/light_gbm.yaml`](configs/light_gbm.yaml) and are chosen on April 19–21.
 
 ```powershell
-.\.venv\Scripts\recsys.exe benchmark-lightgbm --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --baseline-run runs/ranking-pure-v3 --config configs/ranking.yaml --output-dir runs/lightgbm-pure-v1
+.\.venv\Scripts\recsys.exe benchmark-lightgbm --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --baseline-run runs/ranking-pure-v3 --config configs/light_gbm.yaml --output-dir runs/lightgbm-pure-v1
 ```
 
 **One snapshot per list.** All showings in a list use history counted at the same moment. When the counts moved between showings, a person's long-view rate fell with each skip and jumped after a long view, so the lowest rate marked the answer. Ranking by lowest rate first then scored a GAUC of 0.83. Training rows use a snapshot from the start of their day, and validation uses one from the start of April 22.

@@ -4,9 +4,9 @@ import unittest
 
 import numpy as np
 
-from recsys.data.history import History, RecentViews
-from recsys.data.log import long_view_requests
-from recsys.data.topic_vectors import topic_vectors
+from recsys.data.impression_log import long_view_requests
+from recsys.data.video_categories import topic_vectors
+from recsys.data.watch_history import History, RecentViews
 from recsys.retrieval.channels.content import Content
 from recsys.retrieval.channels.itemcf import ItemCF
 from recsys.retrieval.channels.two_tower import TwoTowerChannel, TwoTowerChannelConfig

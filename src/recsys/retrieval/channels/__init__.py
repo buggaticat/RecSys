@@ -1,1 +1,1 @@
-"""Retrieval channels. Each one is a `ScoreChannel` or a `VectorChannel` from `base`."""
+"""Retrieval channels. Each one is a `ScoreChannel` or a `VectorChannel` from `channel_interface`."""

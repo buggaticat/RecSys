@@ -12,6 +12,8 @@
 ## Software engineering
 
 - Keep a single installable Python package under `src/recsys`. Use the CLI for repeatable runs and keep argument parsing separate from pipeline logic.
+- Start with `docs/architecture.md` to find code instead of searching the whole repository. Update it in the same change when you add, rename, or remove a file; a test fails if a file is missing from it.
+- Name a file after what it holds, such as `light_gbm.py` or `merge_channels.py`. Avoid names that could fit any folder, such as `benchmark.py`, `utils.py`, or `features.py`.
 - Place code with the stage that owns it. The request stages are retrieval, filtering, pre-ranking, ranking, and re-ranking, with one folder each once they have code. Shared code goes in `data`, `models`, `evaluation`, or `serving`, and shared folders never import from a stage. Tests mirror the package folders.
 - Give a model its data and objective from outside, so another stage can train its own copy. See the [repository layout](README.md#repository-layout) for the pattern.
 - Keep shared interfaces for catalog eligibility, profile context, evaluation, and serving, and reuse feature transforms across offline and online scoring.

@@ -2,9 +2,9 @@
 
 import numpy as np
 
-from recsys.data.history import History
-from recsys.data.log import Log, Requests
-from recsys.retrieval.channels.base import ScoreChannel
+from recsys.data.impression_log import Log, Requests
+from recsys.data.watch_history import History
+from recsys.retrieval.channels.channel_interface import ScoreChannel
 
 
 def long_view_counts(log: Log, rows: np.ndarray) -> np.ndarray:

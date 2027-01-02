@@ -13,15 +13,15 @@ from time import perf_counter
 import numpy as np
 import torch
 
-from recsys.artifacts import InputFiles, fingerprint, publish_directory, require_new, source_fingerprints, write_json
-from recsys.data.history import History
-from recsys.data.log import Requests, read_log
+from recsys.data.impression_log import Requests, read_log
 from recsys.data.splits import TRAIN, VALIDATION, WINDOWS
-from recsys.data.topic_vectors import read_topics
+from recsys.data.video_categories import read_topics
 from recsys.data.video_inputs import read_video_inputs
-from recsys.re_ranking.candidates import FILE, Candidates, catalog_positions, validation_requests
+from recsys.data.watch_history import History
+from recsys.re_ranking.scored_candidates import FILE, Candidates, catalog_positions, validation_requests
 from recsys.retrieval.channels.popularity import long_view_counts
 from recsys.retrieval.channels.two_tower import TwoTowerChannel, TwoTowerChannelConfig
+from recsys.run_folders import InputFiles, fingerprint, publish_directory, require_new, source_fingerprints, write_json
 
 BLOCK = 512
 

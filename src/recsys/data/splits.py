@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
-from recsys.artifacts import publish_directory, require_new, write_json
+from recsys.run_folders import publish_directory, require_new, write_json
 
 RELEASE_URL = "https://zenodo.org/records/10439422"
 SOURCES = (
