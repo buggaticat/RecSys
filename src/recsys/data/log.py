@@ -31,6 +31,7 @@ class Log:
     not_interested: np.ndarray  # Whether the person tapped "not interested" on this showing.
     watched: np.ndarray  # Play time divided by the video's length. Known only after the view.
     tab: np.ndarray  # The part of the app that asked for the video.
+    duration_ms: np.ndarray  # The video's length, as logged with this showing.
 
     @property
     def items(self) -> int:
@@ -114,6 +115,7 @@ def log_from_columns(ids: np.ndarray, table: np.ndarray, catalog: dict[int, int 
         item=item, time=time, time_ms=time_ms, day=day, long_view=table[:, 4].astype(bool),
         not_interested=table[:, 5].astype(bool),
         watched=(table[:, 6] / np.maximum(table[:, 7], 1)).astype(np.float32), tab=table[:, 8].astype(np.int16),
+        duration_ms=table[:, 7],
     )
 
 

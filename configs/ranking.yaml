@@ -1,0 +1,25 @@
+# Settings for the LightGBM ranker. A list under `tune` holds values to try: each try is scored on the
+# last three training days (April 19-21), and the best is refitted on all training days.
+
+inputs:                     # Counts of what happened before a snapshot. Videos in one list share it.
+  recent_days: 2            # "Recent" counts look back this far.
+  smoothing: 20             # Pull a rate towards the average, as if it had this many extra average showings.
+  memory: 1GB               # DuckDB uses at most this much, then works from disk. Raise it for 27K.
+
+tune:
+  num_leaves: [31, 63, 127, 255]        # How detailed each tree is.
+  min_data_in_leaf: [100, 500, 2000]    # Fewest training rows behind any answer, to limit memorizing.
+  feature_fraction: [0.6, 0.8, 1.0]     # Share of the inputs each tree can use.
+  lambda_l2: [0, 10]                    # Pulls extreme answers towards zero.
+tries: 20                   # Random combinations to try. Every objective gets the same ones.
+
+objectives:                 # What the trees learn. Each one is tuned and scored separately.
+  - binary                  # The chance that one showing becomes a long view.
+  - lambdarank              # Which showings belong above others in the same list.
+
+learning_rate: 0.05         # How much each tree corrects the ones before it.
+max_trees: 2000
+patience: 100               # Stop after this many trees without a better tuning score.
+check_every: 10             # Score the tuning days after every this many trees.
+seeds: [0, 1, 2]            # Refit the winner once per seed, to see how much luck matters.
+threads: 8

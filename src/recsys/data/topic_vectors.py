@@ -3,11 +3,15 @@
 import csv
 import math
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
 
+from recsys.data.topics import MIN_PROBABILITY
+
 LEVELS = range(1, 5)
+MAIN_CATEGORY = "category_1:"
 
 
 def read_topics(catalog_path: Path, metadata_dir: Path) -> dict[int, dict[str, float]]:
@@ -43,3 +47,11 @@ def topic_vectors(video_ids: np.ndarray, topics: dict[int, dict[str, float]]) ->
             vectors[row, column[topic]] = weight * math.log(len(used) / videos_with[topic])
     length = np.linalg.norm(vectors, axis=1, keepdims=True)
     return np.divide(vectors, length, out=np.zeros_like(vectors), where=length > 0)
+
+
+def main_categories(video_ids: np.ndarray, topics: Mapping[int, Mapping[str, float]]) -> np.ndarray:
+    """Number each video's broadest category from 1. 0 means there is none that the classifier was sure about."""
+    main = [next((name for name, sure in topics[video].items()
+                  if name.startswith(MAIN_CATEGORY) and sure >= MIN_PROBABILITY), "") for video in video_ids.tolist()]
+    codes = {name: code for code, name in enumerate(sorted(set(main) - {""}), start=1)} | {"": 0}
+    return np.array([codes[name] for name in main])

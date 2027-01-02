@@ -5,10 +5,7 @@ from dataclasses import astuple, dataclass
 
 import numpy as np
 
-from recsys.data.topic_vectors import topic_vectors
-from recsys.data.topics import MIN_PROBABILITY
-
-MAIN_CATEGORY = "category_1:"
+from recsys.data.topic_vectors import main_categories, topic_vectors
 
 
 @dataclass(frozen=True)
@@ -36,10 +33,8 @@ class VideoTraits:
     def build(cls, video_ids: np.ndarray, topics: Mapping[int, Mapping[str, float]],
               authors: Mapping[int, int]) -> "VideoTraits":
         """`authors` uses -1 for a missing creator."""
-        main = [_main_category(topics[video]) for video in video_ids.tolist()]
-        codes = {name: code for code, name in enumerate(sorted(set(main) - {""}), start=1)} | {"": 0}
         creators = np.array([authors[video] for video in video_ids.tolist()], dtype=np.int64)
-        return cls(np.array([codes[name] for name in main]), creators + 1, topic_vectors(video_ids, topics))
+        return cls(main_categories(video_ids, topics), creators + 1, topic_vectors(video_ids, topics))
 
     def similarity(self, videos: np.ndarray, weights: SimilarityWeights) -> np.ndarray:
         """Compare every pair within each row of catalog positions. Padding (-1) is like nothing but itself."""
@@ -55,8 +50,3 @@ class VideoTraits:
 def same(values: np.ndarray) -> np.ndarray:
     """Mark the pairs in each row that share a known value."""
     return (values[:, :, None] == values[:, None, :]) & (values[:, :, None] > 0)
-
-
-def _main_category(labels: Mapping[str, float]) -> str:
-    return next((name for name, sure in labels.items()
-                 if name.startswith(MAIN_CATEGORY) and sure >= MIN_PROBABILITY), "")

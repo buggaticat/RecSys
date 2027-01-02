@@ -27,7 +27,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command")
     for add_command in (
         _add_prepare_splits, _add_benchmark_popularity, _add_benchmark_retrieval, _add_benchmark_ranking,
-        _add_score_candidates, _add_benchmark_re_ranking, _add_feed, _add_fetch_metadata, _add_build_demo, _add_demo,
+        _add_benchmark_lightgbm, _add_score_candidates, _add_benchmark_re_ranking, _add_feed, _add_fetch_metadata, _add_build_demo, _add_demo,
     ):
         add_command(commands)
     args = parser.parse_args()
@@ -102,6 +102,29 @@ def _run_benchmark_ranking(args: argparse.Namespace) -> dict:
         "by_user_tab": {key: by_tab[key] for key in ("validation", "paired_user_bootstrap")},
         **{key: report[key] for key in ("validation", "paired_user_bootstrap", "elapsed_seconds")},
     }
+
+
+def _add_benchmark_lightgbm(commands: argparse._SubParsersAction) -> None:
+    command = commands.add_parser(
+        "benchmark-lightgbm", help="Tune LightGBM rankers on watch history and score standard validation.")
+    _add_benchmark_paths(command)
+    _add_metadata_dir(command)
+    command.add_argument("--baseline-run", type=Path, required=True, help="Output directory of benchmark-ranking.")
+    command.add_argument("--config", type=Path, required=True, help="Settings file, such as configs/ranking.yaml.")
+    command.set_defaults(run=_run_benchmark_lightgbm)
+
+
+def _run_benchmark_lightgbm(args: argparse.Namespace) -> dict:
+    with _needs_extra("ranking", {"numpy", "lightgbm", "duckdb"}):
+        from recsys.ranking.tree_benchmark import benchmark_trees
+        from recsys.ranking.tree_ranker import TreeConfig
+    report = benchmark_trees(
+        args.splits_dir, args.catalog, args.metadata_dir, args.baseline_run, args.output_dir,
+        load_config(args.config, TreeConfig), say=lambda message: print(message, file=sys.stderr, flush=True),
+    )
+    return {"chosen": report["chosen"], "elapsed_seconds": report["elapsed_seconds"],
+            **{view: {key: result[key] for key in ("mean_over_seeds", "baselines")}
+               for view, result in report["validation"].items()}}
 
 
 def _add_score_candidates(commands: argparse._SubParsersAction) -> None:
