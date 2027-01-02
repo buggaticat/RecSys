@@ -18,7 +18,8 @@ def by_hand(scores: np.ndarray, weight: float, slots: int, variety) -> list[int]
     """Greedy search that recalculates `variety(page, candidate)` from scratch for every choice."""
     relevance, page = unit_scale(scores[None])[0], []
     for _ in range(slots):
-        value = {c: (1 - weight) * relevance[c] + weight * variety(page, c) for c in range(len(scores)) if c not in page}
+        value = {c: (1 - weight) * relevance[c] + weight * variety(page, c)
+                 for c in range(len(scores)) if c not in page}
         page.append(max(value, key=value.get))
     return page
 
@@ -33,7 +34,7 @@ class MethodsTest(unittest.TestCase):
 
     def test_mmr_uses_the_closest_picked_video(self) -> None:
         scores, similarity = random_requests(20, 9)
-        expected = [by_hand(s, 0.5, 5, lambda page, c: -max((a[c, p] for p in page), default=0))
+        expected = [by_hand(s, 0.5, 5, lambda page, c: -max((a[c, p] for p in page), default=0))  # noqa: B023
                     for s, a in zip(scores, similarity)]
         self.assertEqual(rerank("mmr", scores, similarity, 0.5, 5, 8).tolist(), expected)
 
@@ -42,7 +43,7 @@ class MethodsTest(unittest.TestCase):
             return np.linalg.slogdet(a[np.ix_(page, page)])[1] if page else 0.0
 
         scores, similarity = random_requests(20, 9)
-        expected = [by_hand(s, 0.3, 5, lambda page, c: log_det(a, page + [c]) - log_det(a, page))
+        expected = [by_hand(s, 0.3, 5, lambda page, c: log_det(a, [*page, c]) - log_det(a, page))  # noqa: B023
                     for s, a in zip(scores, similarity)]
         self.assertEqual(rerank("dpp", scores, similarity, 0.3, 5, 8).tolist(), expected)
 
@@ -51,7 +52,8 @@ class MethodsTest(unittest.TestCase):
             return np.sqrt(np.linalg.det(a[np.ix_(page, page)] + 1))
 
         scores, similarity = random_requests(20, 9)
-        expected = [by_hand(s, 0.4, 5, lambda page, c: volume(a, page + [c])) for s, a in zip(scores, similarity)]
+        expected = [by_hand(s, 0.4, 5, lambda page, c: volume(a, [*page, c]))  # noqa: B023
+                    for s, a in zip(scores, similarity)]
         self.assertEqual(rerank("ssd", scores, similarity, 0.4, 5, 8).tolist(), expected)
 
     def test_ssd_forgets_videos_that_left_the_window(self) -> None:

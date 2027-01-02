@@ -45,7 +45,7 @@ def make_videos(topics: Sequence[int]):
 
 def tower_config(kind: type, **changes):
     """A two-tower small enough for a test. `changes` replace or add settings."""
-    settings = dict(
+    settings = dict(  # noqa: C408
         size=8, id_size=8, label_size=4, video_layers=[16], user_layers=[16], history=8, width=16, blocks=1, heads=2,
         dropout=0.0, temperature=0.1, own_vector_views=1, shared_video_slots=4, shared_creator_slots=4, batch=64,
         per_window=64, rate=0.01, embedding_rate=0.01, decay=0.0, device="cpu")

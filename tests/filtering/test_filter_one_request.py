@@ -31,7 +31,8 @@ class FilteringTest(unittest.TestCase):
 
     def test_a_rejected_video_never_returns(self) -> None:
         rejected_at = (20220410, 5)
-        for now, hidden in (((20220410, 4), False), ((20220410, 5), False), ((20220410, 6), True), ((20220430, 0), True)):
+        for now, hidden in (((20220410, 4), False), ((20220410, 5), False), ((20220410, 6), True),
+                            ((20220430, 0), True)):
             with self.subTest(now=now):
                 self.assertEqual(hidden_as_not_interested(rejected_at, now), hidden)
         self.assertFalse(hidden_as_not_interested(None, (20220430, 0)))

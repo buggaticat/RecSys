@@ -6,7 +6,12 @@ import unittest
 import numpy as np
 
 from recsys.re_ranking.re_ranking_benchmark import (
-    MethodWeights, PageMeasures, ReRankingConfig, at_equal_variety, benchmark_re_ranking, measure,
+    MethodWeights,
+    PageMeasures,
+    ReRankingConfig,
+    at_equal_variety,
+    benchmark_re_ranking,
+    measure,
 )
 from recsys.re_ranking.scored_candidates import Candidates
 from recsys.re_ranking.stand_in_ranker import score_candidates
@@ -111,7 +116,8 @@ class MeasureTest(unittest.TestCase):
             return PageMeasures(*(np.full(4, value) for value in (recall, 0.0, variety, 0.0, 0.0, 0.0)))
 
         config = ReRankingConfig(2, SimilarityWeights(1, 0, 0), 1, MethodWeights([0.5], [0.5], [0.5]), [0.5])
-        runs = {"score order": run(1.0, 0.2), "mmr 0.5": run(0.8, 0.6), "dpp 0.5": run(0.6, 1.0), "ssd 0.5": run(0.4, 0.6)}
+        runs = {"score order": run(1.0, 0.2), "mmr 0.5": run(0.8, 0.6), "dpp 0.5": run(0.6, 1.0),
+                "ssd 0.5": run(0.4, 0.6)}
         level = at_equal_variety(runs, config, UserBootstrap(np.arange(4), 0, 20))["levels"]["0.5"]
         self.assertAlmostEqual(level["variety"], 0.4)
         recall = {method: blend["recall"] for method, blend in level["methods"].items()}

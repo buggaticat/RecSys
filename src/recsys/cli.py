@@ -117,8 +117,8 @@ def _add_benchmark_lightgbm(commands: argparse._SubParsersAction) -> None:
 
 def _run_benchmark_lightgbm(args: argparse.Namespace) -> dict:
     with _needs_extra("ranking", {"numpy", "lightgbm", "duckdb"}):
-        from recsys.ranking.light_gbm_benchmark import benchmark_light_gbm
         from recsys.ranking.light_gbm import LightGBMConfig
+        from recsys.ranking.light_gbm_benchmark import benchmark_light_gbm
     report = benchmark_light_gbm(
         args.splits_dir, args.catalog, args.metadata_dir, args.baseline_run, args.output_dir,
         load_config(args.config, LightGBMConfig), say=lambda message: print(message, file=sys.stderr, flush=True),
@@ -214,8 +214,8 @@ def _run_demo(args: argparse.Namespace) -> None:
         import uvicorn
 
         from recsys.demo.app import create_app
-    from recsys.demo.video_cards import load_bundle
     from recsys.demo.session_store import Store
+    from recsys.demo.video_cards import load_bundle
 
     app = create_app(load_bundle(args.bundle), Store(args.database))
     print(f"RecSys demo: http://127.0.0.1:{args.port}  (Ctrl+C to stop)", flush=True)

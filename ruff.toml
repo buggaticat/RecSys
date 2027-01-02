@@ -1,0 +1,23 @@
+line-length = 120
+target-version = "py311"
+extend-exclude = ["*.ipynb"]
+
+[lint]
+# Errors, unused code, import order, old syntax, likely bugs, and needless complexity.
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RUF"]
+ignore = [
+    "B008",    # Frozen config objects are safe as default arguments.
+    "RUF009",  # The same, for dataclass fields.
+    "RUF001",  # Chinese captions use full-width punctuation on purpose.
+    "RUF012",  # unittest and http.server classes share constants this way.
+    "B905",    # Uneven zip() is sometimes intended. Use strict=True where lengths must match.
+    "RUF007",
+    "B007",    # Row counters from enumerate() are read after the loop.
+]
+
+[lint.per-file-ignores]
+"src/recsys/data/interest_topics.py" = ["E501"]  # One topic per line reads as a table.
+"docs/**/make_figures.py" = ["E501", "E731"]
+
+[lint.isort]
+split-on-trailing-comma = false

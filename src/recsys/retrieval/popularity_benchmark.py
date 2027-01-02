@@ -147,13 +147,13 @@ def _evaluate(
         popularity.move_to(timestamp)
         rejections = rejected.get(event.user_id, {})
         rules = {
-            "unavailable": lambda video_id: not eligible_video(video_id, timestamp, catalog, first_seen),
-            "not_interested": lambda video_id: hidden_as_not_interested(rejections.get(video_id), timestamp),
+            "unavailable": lambda video_id: not eligible_video(video_id, timestamp, catalog, first_seen),  # noqa: B023
+            "not_interested": lambda video_id: hidden_as_not_interested(rejections.get(video_id), timestamp),  # noqa: B023
         }
         if shown is not None:
             showings = shown[event.user_id]
             rules["seen"] = lambda video_id: hidden_as_seen(
-                showings.get(video_id, ()), timestamp, skipped_return_hours)
+                showings.get(video_id, ()), timestamp, skipped_return_hours)  # noqa: B023
             seen_targets += rules["seen"](target)
         filtered = filter_candidates(popularity.ranked(), rules, k)
         candidates = filtered.kept

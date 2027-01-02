@@ -36,9 +36,11 @@ class MetadataTest(unittest.TestCase):
         # The row after ID 3 is malformed, so reading it would fail.
         report = self.fetch([(0, "one,\ntwo", "UNKNOWN", 1000), (2, "", "cover", 3000), (3, "x", "", 1), ("bad",)])
         rows = list(read_video_text(self.root / "out" / "video_text.csv"))
-        self.assertEqual([(r["video_id"], r["caption"], r["cover_text"], r["category_1"], r["category_2"]) for r in rows],
+        fields = ("video_id", "caption", "cover_text", "category_1", "category_2")
+        self.assertEqual([tuple(r[field] for field in fields) for r in rows],
                          [("0", "one, two", "", "运动", ""), ("1", "", "", "运动", ""), ("2", "", "cover", "运动", "")])
-        self.assertEqual((report["missing_caption_rows"], report["empty_captions"], report["durations_compared"]), (1, 2, 2))
+        self.assertEqual([report[key] for key in ("missing_caption_rows", "empty_captions", "durations_compared")],
+                         [1, 2, 2])
 
     def test_rejoins_captions_split_by_an_unquoted_comma(self) -> None:
         # The release leaves the caption's second part in the duration column, and the

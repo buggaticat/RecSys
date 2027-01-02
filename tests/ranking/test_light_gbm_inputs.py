@@ -5,7 +5,13 @@ import unittest
 import numpy as np
 
 from recsys.ranking.light_gbm_inputs import (
-    DAY_MS, NAMES, HistoryInputs, InputSettings, VideoFacts, day_starts, one_snapshot,
+    DAY_MS,
+    NAMES,
+    HistoryInputs,
+    InputSettings,
+    VideoFacts,
+    day_starts,
+    one_snapshot,
 )
 from tests.helpers import make_log
 
@@ -22,7 +28,7 @@ def random_log(rows: int = 400):
         dated = day + (clock >= 22 * 3_600_000 and bool(rng.integers(2)))
         showings.append((int(rng.integers(6)), int(rng.integers(8)), 20220410 + dated, START + day * DAY_MS + clock,
                          int(rng.integers(2)), 0, int(rng.integers(20_000)), 10_000, int(rng.integers(3))))
-    return make_log(showings, {video: 20220409 for video in range(8)})
+    return make_log(showings, dict.fromkeys(range(8), 20220409))
 
 
 FACTS = VideoFacts(creator=np.array([1, 1, 2, 2, 3, 3, 0, 0]), category=np.array([1, 2, 1, 2, 0, 0, 1, 2]),

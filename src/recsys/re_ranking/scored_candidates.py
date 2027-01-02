@@ -20,7 +20,8 @@ class Candidates:
     score: np.ndarray
 
     def __post_init__(self) -> None:
-        if self.video_id.ndim != 2 or self.video_id.shape != self.score.shape or len(self.impression_id) != len(self.score):
+        if (self.video_id.ndim != 2 or self.video_id.shape != self.score.shape
+                or len(self.impression_id) != len(self.score)):
             raise ValueError("Candidates need one row of videos and scores per request.")
         if not (np.isfinite(self.score) == (self.video_id >= 0)).all() or np.isnan(self.score).any():
             raise ValueError("Every candidate needs a finite score, and padding needs -inf.")

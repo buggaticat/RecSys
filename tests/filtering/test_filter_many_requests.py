@@ -36,11 +36,12 @@ class BatchFilterTest(unittest.TestCase):
 
                 def seen(video: int) -> bool:
                     return hidden_as_seen([((d, t), bool(long_view)) for u, v, d, t, long_view, _ in rows
-                                           if (u, v) == (user, video)], now, hours)
+                                           if (u, v) == (user, video)], now, hours)  # noqa: B023
 
                 expected = filter_candidates(candidates[index, :-1].tolist(), {
-                    "unavailable": lambda video: not eligible_video(video, now, catalog, first_seen),
-                    "not_interested": lambda video: hidden_as_not_interested(rejected.get((user, video)), now),
+                    "unavailable": lambda video: not eligible_video(video, now, catalog, first_seen),  # noqa: B023
+                    "not_interested": lambda video: hidden_as_not_interested(
+                        rejected.get((user, video)), now),  # noqa: B023
                     "seen": seen})
                 with self.subTest(hours=hours, index=index):
                     self.assertEqual(kept[index][kept[index] >= 0].tolist(), expected.kept)

@@ -19,7 +19,7 @@ class ChannelTest(unittest.TestCase):
         rows = [(1, 0), (1, 1), (2, 0), (2, 1), (3, 0), (3, 1), (4, 2), (4, 3), (5, 0)]
         self.log = make_log(
             [(user, video, 20220410, 1 + i, 1) for i, (user, video) in enumerate(rows)]
-            + [(5, 1, 20220411, 1, 1), (6, 1, 20220411, 2, 1)], {video: 20220401 for video in range(6)})
+            + [(5, 1, 20220411, 1, 1), (6, 1, 20220411, 2, 1)], dict.fromkeys(range(6), 20220401))
         self.fit = self.log.window(0, 20220410)
         # Request 0 is user 5, who has history. Request 1 is user 6, who has none.
         self.requests = long_view_requests(self.log, self.log.window(20220411, 20220411))
@@ -39,7 +39,7 @@ class ChannelTest(unittest.TestCase):
         # User 1 watches video 0 twice and video 1. Users 2 and 3 watch only video 1. Nobody watches video 2.
         rows = [(1, 0), (1, 0), (1, 1), (2, 1), (3, 1)]
         log = make_log([(user, video, 20220410, 1 + i, 1) for i, (user, video) in enumerate(rows)],
-                       {video: 20220401 for video in range(3)})
+                       dict.fromkeys(range(3), 20220401))
         channel = ItemCF(target_power=1.0, watched_power=0.5, recent_views=RecentViews())
         table = channel.fit(log, log.window(0, 20220410)).similarity.toarray()
         shared = 1 / np.log2(3)  # One shared viewer, who watched two different videos.

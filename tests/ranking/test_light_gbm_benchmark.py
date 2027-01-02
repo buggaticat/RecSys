@@ -8,7 +8,7 @@ import numpy as np
 from recsys.data.captions_and_categories import FIELDS
 from recsys.evaluation.ranking_metrics import summarize, user_contributions
 from recsys.ranking.factorization_machine_benchmark import RankingConfig, benchmark_ranking
-from recsys.ranking.light_gbm import Showings, LightGBMConfig, TuningRanges, training_data
+from recsys.ranking.light_gbm import LightGBMConfig, Showings, TuningRanges, training_data
 from recsys.ranking.light_gbm_benchmark import benchmark_light_gbm
 from recsys.ranking.light_gbm_inputs import InputSettings
 from tests.helpers import temporary_folder, write_csv

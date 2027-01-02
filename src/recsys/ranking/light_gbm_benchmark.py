@@ -19,10 +19,8 @@ from recsys.data.splits import ROW_ID, TRAIN, VALIDATION, WINDOWS
 from recsys.data.video_categories import read_topics
 from recsys.data.video_inputs import read_video_inputs
 from recsys.evaluation.ranking_metrics import paired_intervals, summarize
-from recsys.ranking.light_gbm import Showings, LightGBMConfig, best_tree_count, held_out_data, train, training_data
-from recsys.ranking.light_gbm_inputs import (
-    GROUPS, NAMES, HistoryInputs, VideoFacts, day_starts, one_snapshot,
-)
+from recsys.ranking.light_gbm import LightGBMConfig, Showings, best_tree_count, held_out_data, train, training_data
+from recsys.ranking.light_gbm_inputs import GROUPS, NAMES, HistoryInputs, VideoFacts, day_starts, one_snapshot
 from recsys.run_folders import InputFiles, fingerprint, publish_directory, require_new, source_fingerprints, write_json
 
 TUNING_DAYS = (20220419, 20220421)
