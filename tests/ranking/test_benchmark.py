@@ -1,4 +1,4 @@
-"""End-to-end check of the ranking benchmark on a small fixture."""
+"""The tab-aware comparator, and an end-to-end check of the ranking benchmark on a small fixture."""
 
 import csv
 import unittest
@@ -8,8 +8,24 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from recsys.models.factorization_machine import FactorizationMachine
-from recsys.ranking.benchmark import RankingConfig, benchmark_ranking
-from recsys.ranking.features import FIELDS, FeatureEncoder
+from recsys.ranking.benchmark import RankingConfig, _popularity, benchmark_ranking
+from recsys.ranking.features import FIELDS, ROW_DTYPE, FeatureEncoder
+
+
+class PopularityTest(unittest.TestCase):
+    def test_tab_shift_moves_videos_between_tabs_but_not_within_one(self):
+        # Tab 1 is long-viewed 3 times in 4 and tab 0 once in 4, over the same two videos. The overall rate is 1/2.
+        rows = [(1, video, 0, tab, 1000, label) for video, tab, labels in (
+            (11, 0, [1] * 20 + [0] * 20), (12, 0, [0] * 40), (11, 1, [1] * 40), (12, 1, [1] * 20 + [0] * 20),
+        ) for label in labels]
+        train = np.array(rows, dtype=ROW_DTYPE)
+        shown = np.array([(1, 11, 0, 0, 1000, 0), (1, 12, 0, 0, 1000, 0), (1, 11, 0, 1, 1000, 0),
+                          (1, 12, 0, 1, 1000, 0), (1, 11, 0, 9, 1000, 0)], dtype=ROW_DTYPE)
+        scores = _popularity(train, shown)
+        video = [0.7, 0.3, 0.7, 0.3, 0.7]  # (60 + 10) / (80 + 20), and (20 + 10) / (80 + 20).
+        np.testing.assert_allclose(scores["smoothed_popularity"], video)
+        # The tabs smooth to 0.3 and 0.7, so the shift is odds of 3/7 or 7/3. The unseen tab 9 has no shift.
+        np.testing.assert_allclose(scores["tab_aware_popularity"], [0.5, 9 / 58, 49 / 58, 0.5, 0.7])
 
 
 class RankingBenchmarkTest(unittest.TestCase):
@@ -26,8 +42,8 @@ class RankingBenchmarkTest(unittest.TestCase):
                 with (root / f"{name}.csv").open("w", encoding="utf-8", newline="") as stream:
                     writer = csv.writer(stream)
                     writer.writerow(("impression_id", "user_id", "video_id", "tab", "duration_ms", "long_view",
-                                     "date", "time_ms", "is_rand", "play_time_ms", "is_like"))
-                    writer.writerows((f"{name}:{i}", *row, day, 1234, 0, "unused", "unused")
+                                     "date", "time_ms", "is_rand", "play_time_ms", "is_like", "is_hate"))
+                    writer.writerows((f"{name}:{i}", *row, day, 1234, 0, "unused", "unused", 0)
                                      for i, row in enumerate(rows))
             for name in ("standard_test", "randomized_test"):
                 (root / f"{name}.csv").write_text("invalid and sealed\n", encoding="utf-8")
@@ -36,6 +52,10 @@ class RankingBenchmarkTest(unittest.TestCase):
             report = benchmark_ranking(root, catalog, output, RankingConfig(epochs=2, batch_size=2))
             self.assertEqual(report["validation"]["factorization_machine"]["rows"], len(valid))
             self.assertEqual(report["validation"]["positives"], 2)
+            self.assertEqual(report["validation"]["factorization_machine"]["lists"], 2)
+            by_tab = report["by_user_tab"]["validation"]
+            self.assertEqual(by_tab["factorization_machine"]["lists"], 3)  # User 1 saw two tabs.
+            self.assertEqual(by_tab["tab_aware_popularity"], by_tab["smoothed_popularity"])
             self.assertEqual(report["validation_unknown_categories"]["user_id"], 1)
             self.assertEqual(report["validation_unknown_categories"]["video_id"], 1)
             self.assertEqual(report["validation_unknown_categories"]["tab"], 1)

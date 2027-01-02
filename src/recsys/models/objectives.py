@@ -1,85 +1,70 @@
 """Training objectives for the two-tower model.
 
-The model turns requests and videos into vectors. An objective holds the supervision, scores
-those vectors, and returns gradients, so each stage can train the same model on its own labels.
+The model turns requests and videos into vectors. An objective holds the labels, chooses which videos
+to score, and returns a loss, so each stage can train the same model on its own labels.
 """
 
-from dataclasses import dataclass
+from collections.abc import Callable
 from typing import Protocol
 
 import numpy as np
+import torch
+from torch import Tensor
+from torch.nn import functional
 
-from recsys.parallel import WORKERS, in_threads
-
-SCORE_ROWS = 256
-
-
-@dataclass(frozen=True)
-class ScoreGradients:
-    """The mean loss over a batch and its gradient for each input."""
-
-    loss: float
-    users: np.ndarray
-    videos: np.ndarray
-    bias: np.ndarray
+EncodeVideos = Callable[[Tensor], Tensor]
 
 
 class Objective(Protocol):
-    def gradients(self, rows: np.ndarray, users: np.ndarray, videos: np.ndarray, bias: np.ndarray) -> ScoreGradients:
-        """Score `users` (one per training row in `rows`) against every video in `videos`."""
+    def loss(self, rows: np.ndarray, users: Tensor, encode_videos: EncodeVideos, temperature: float) -> Tensor:
+        """Return the mean loss of `users`, one vector per training request in `rows`."""
         ...
 
 
-class CatalogSoftmax:
-    """Retrieval: pick the long-viewed video out of the whole catalog, with no sampled negatives."""
+class SampledSoftmax:
+    """Retrieval: pick the long-viewed video out of the batch's other targets and some random videos.
 
-    def __init__(self, targets: np.ndarray) -> None:
-        self.targets = targets
+    Popular videos turn up in batches more often, so without a correction the model would learn to
+    avoid them. Each score is lowered by the log of how likely its video was to be a candidate (logQ).
+    Once `random_videos` covers the catalog, every video is a candidate and this is a full softmax.
+    """
 
-    def gradients(self, rows: np.ndarray, users: np.ndarray, videos: np.ndarray, bias: np.ndarray) -> ScoreGradients:
-        to_users, to_videos, to_bias = np.empty_like(users), np.zeros_like(videos), np.zeros_like(bias)
-        loss = 0.0
-        # Reuse one small buffer: scores for a whole batch would take about 60 MB.
-        buffer = np.empty((min(SCORE_ROWS, len(users)), len(videos)), dtype=users.dtype)
-        for start in range(0, len(users), SCORE_ROWS):
-            block = slice(start, min(start + SCORE_ROWS, len(users)))
-            error = np.matmul(users[block], videos.T, out=buffer[:block.stop - start])
-            _softmax_in_place(error, bias)
-            target = np.arange(len(error)), self.targets[rows[block]]
-            loss -= float(np.log(np.maximum(error[target], 1e-30)).sum())
-            error[target] -= 1  # The gradient of the summed loss with respect to each score.
-            to_users[block] = error @ videos
-            to_videos += error.T @ users[block]
-            to_bias += error.sum(axis=0)
-        for total in (to_users, to_videos, to_bias):
-            total /= len(users)
-        return ScoreGradients(loss / len(users), to_users, to_videos, to_bias)
+    def __init__(self, targets: np.ndarray, users: np.ndarray, catalog: int, random_videos: int, seed: int) -> None:
+        self.targets, self.users, self.catalog = targets, users, catalog
+        self.random_videos = min(random_videos, catalog)
+        self.share = np.bincount(targets, minlength=catalog) / len(targets)
+        self._rng = np.random.default_rng(seed)
+
+    def loss(self, rows: np.ndarray, users: Tensor, encode_videos: EncodeVideos, temperature: float) -> Tensor:
+        target = self.targets[rows]
+        drawn = self._rng.choice(self.catalog, self.random_videos, replace=False, shuffle=False)
+        candidates = np.union1d(target, drawn)
+        column = np.searchsorted(candidates, target)
+        missed_by_batch = np.exp(-len(rows) * self.share[candidates])
+        chance = 1 - missed_by_batch * (1 - self.random_videos / self.catalog)
+        # A person's other long views in this batch are not wrong answers.
+        _, person = np.unique(self.users[rows], return_inverse=True)
+        liked = np.zeros((person.max() + 1, len(candidates)), dtype=bool)
+        liked[person, column] = True
+        device = users.device
+        column, person = torch.from_numpy(column).to(device), torch.from_numpy(person).to(device)
+        hidden = torch.from_numpy(liked).to(device)[person]
+        hidden[torch.arange(len(rows), device=device), column] = False
+        videos = encode_videos(torch.from_numpy(candidates).to(device))
+        with torch.autocast(device.type, enabled=False):
+            scores = users @ videos.T / temperature - torch.from_numpy(np.log(chance)).float().to(device)
+            return functional.cross_entropy(scores.masked_fill(hidden, -torch.inf), column)
 
 
 class LabelLogLoss:
     """Pre-ranking: predict the observed 0 or 1 label of the one video each request was shown."""
 
     def __init__(self, shown: np.ndarray, labels: np.ndarray) -> None:
-        self.shown, self.labels = shown, labels
+        self.shown = torch.from_numpy(shown.astype(np.int64))
+        self.labels = torch.from_numpy(labels.astype(np.float32))
 
-    def gradients(self, rows: np.ndarray, users: np.ndarray, videos: np.ndarray, bias: np.ndarray) -> ScoreGradients:
-        shown, labels = self.shown[rows], self.labels[rows].astype(users.dtype)
-        scores = (users * videos[shown]).sum(axis=1) + bias[shown]
-        loss = float((np.logaddexp(0, scores) - labels * scores).mean())
-        error = (1 / (1 + np.exp(-scores)) - labels) / len(rows)
-        to_videos, to_bias = np.zeros_like(videos), np.zeros_like(bias)
-        np.add.at(to_videos, shown, error[:, None] * users)
-        np.add.at(to_bias, shown, error)
-        return ScoreGradients(loss, error[:, None] * videos[shown], to_videos, to_bias)
-
-
-def _softmax_in_place(scores: np.ndarray, bias: np.ndarray) -> None:
-    """Add the bias, then normalize each row. Threads share no rows, so they cannot change the result."""
-
-    def normalize(rows: np.ndarray) -> None:
-        rows += bias
-        rows -= rows.max(axis=1, keepdims=True)
-        np.exp(rows, out=rows)
-        rows /= rows.sum(axis=1, keepdims=True)
-
-    in_threads(normalize, np.array_split(scores, min(len(scores), WORKERS)))
+    def loss(self, rows: np.ndarray, users: Tensor, encode_videos: EncodeVideos, temperature: float) -> Tensor:
+        videos = encode_videos(self.shown[rows].to(users.device))
+        with torch.autocast(users.device.type, enabled=False):
+            scores = (users * videos).sum(dim=1) / temperature
+            return functional.binary_cross_entropy_with_logits(scores, self.labels[rows].to(users.device))

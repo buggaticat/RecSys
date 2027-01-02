@@ -10,6 +10,7 @@ from recsys.data.catalog import Timestamp, eligible_video, load_catalog
 from recsys.data.splits import TRAIN, WINDOWS, read_prepared_split
 
 TRAIN_END = WINDOWS[TRAIN][2]
+POPULARITY_KINDS = ("recent_long_view_count", "training_long_view_count")  # The second is the older all-days list.
 
 
 def empty_profile_feed(
@@ -67,7 +68,7 @@ def _validate_bundle(run: Path, train: Path, catalog: Path) -> dict:
     report = json.loads((run / "metrics.json").read_text(encoding="utf-8"))
     if (not isinstance(report, dict) or report.get("schema_version") != 1
             or report.get("dataset") != "KuaiRand-Pure"
-            or report.get("baseline") != "training_long_view_count"
+            or report.get("baseline") not in POPULARITY_KINDS
             or report.get("training_split") != TRAIN
             or type(report.get("training_long_views")) is not int
             or report["training_long_views"] < 0):

@@ -4,7 +4,7 @@ import numpy as np
 
 from recsys.data.history import History
 from recsys.data.log import Log, Requests
-from recsys.retrieval.channels.base import Channel
+from recsys.retrieval.channels.base import ScoreChannel
 
 
 def long_view_counts(log: Log, rows: np.ndarray) -> np.ndarray:
@@ -12,7 +12,7 @@ def long_view_counts(log: Log, rows: np.ndarray) -> np.ndarray:
     return np.bincount(log.item[rows & log.long_view & (log.item >= 0)], minlength=log.items)
 
 
-class Popularity(Channel):
+class Popularity(ScoreChannel):
     """Rank videos by long views in the fitting window, then by ascending video ID."""
 
     name = "popularity"

@@ -1,0 +1,7 @@
+# Popularity: recommend the videos with the most long views in the last few days.
+
+window_days: 2             # Count long views from this many days before each request. null counts every earlier day.
+pool_size: 100             # How many videos to recommend.
+hide_seen: true            # Leave out videos this person was already shown.
+skipped_return_hours: 24   # Let a skipped video return this long after it was last shown. null never does.
+                           # A long-viewed video stays hidden. Keep this the same as in retrieval.yaml.

@@ -10,9 +10,10 @@ from datetime import date
 from importlib.metadata import version
 from pathlib import Path
 
+from recsys.config import load_config
 from recsys.data.metadata import fetch_metadata
 from recsys.data.splits import prepare_splits
-from recsys.retrieval.popularity_baseline import benchmark_popularity
+from recsys.retrieval.popularity_baseline import PopularityConfig, benchmark_popularity
 from recsys.serving.feed import empty_profile_feed
 
 
@@ -26,7 +27,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command")
     for add_command in (
         _add_prepare_splits, _add_benchmark_popularity, _add_benchmark_retrieval, _add_benchmark_ranking,
-        _add_feed, _add_fetch_metadata, _add_build_demo, _add_demo,
+        _add_score_candidates, _add_benchmark_re_ranking, _add_feed, _add_fetch_metadata, _add_build_demo, _add_demo,
     ):
         add_command(commands)
     args = parser.parse_args()
@@ -50,13 +51,11 @@ def _add_prepare_splits(commands: argparse._SubParsersAction) -> None:
 
 def _add_benchmark_popularity(commands: argparse._SubParsersAction) -> None:
     command = commands.add_parser(
-        "benchmark-popularity", help="Score training-only popularity on standard validation.")
+        "benchmark-popularity", help="Score recent popularity on standard validation.")
     _add_benchmark_paths(command)
-    command.add_argument("--k", type=int, default=100, help="Number of candidates (default: 100).")
-    command.add_argument("--hide-seen", action="store_true",
-                         help="Skip videos shown to the same user before the query.")
+    command.add_argument("--config", type=Path, required=True, help="Settings file, such as configs/popularity.yaml.")
     command.set_defaults(run=lambda args: benchmark_popularity(
-        args.splits_dir, args.catalog, args.output_dir, args.k, args.hide_seen))
+        args.splits_dir, args.catalog, args.output_dir, load_config(args.config, PopularityConfig)))
 
 
 def _add_benchmark_retrieval(commands: argparse._SubParsersAction) -> None:
@@ -64,6 +63,7 @@ def _add_benchmark_retrieval(commands: argparse._SubParsersAction) -> None:
         "benchmark-retrieval", help="Add retrieval channels one at a time and score standard validation.")
     _add_benchmark_paths(command)
     _add_metadata_dir(command)
+    command.add_argument("--config", type=Path, required=True, help="Settings file, such as configs/retrieval.yaml.")
     command.add_argument("--channels", nargs="+", metavar="NAME",
                          help="Channels in the order to add them, popularity first (default: all).")
     command.add_argument("--seed", type=int, default=0, help="Training and resampling seed (default: 0).")
@@ -71,12 +71,13 @@ def _add_benchmark_retrieval(commands: argparse._SubParsersAction) -> None:
 
 
 def _run_benchmark_retrieval(args: argparse.Namespace) -> dict:
-    with _needs_extra("ranking", {"numpy"}):
-        from recsys.retrieval.benchmark import CHANNELS, benchmark_retrieval
+    with _needs_extra("ranking", {"numpy", "scipy", "torch", "faiss"}):
+        from recsys.retrieval.benchmark import CHANNELS, ChannelConfigs, benchmark_retrieval
         from recsys.retrieval.experiment import RetrievalConfig
     report = benchmark_retrieval(
-        args.splits_dir, args.catalog, args.metadata_dir, args.output_dir, args.channels or CHANNELS,
-        RetrievalConfig(seed=args.seed), say=lambda message: print(message, file=sys.stderr, flush=True),
+        args.splits_dir, args.catalog, args.metadata_dir, args.output_dir,
+        load_config(args.config, ChannelConfigs), args.channels or CHANNELS, RetrievalConfig(seed=args.seed),
+        say=lambda message: print(message, file=sys.stderr, flush=True),
     )
     return {key: report[key] for key in ("runs", "each_step", "lost_without", "elapsed_seconds")}
 
@@ -95,7 +96,54 @@ def _run_benchmark_ranking(args: argparse.Namespace) -> dict:
         from recsys.ranking.benchmark import RankingConfig, benchmark_ranking
     report = benchmark_ranking(args.splits_dir, args.catalog, args.output_dir,
                                RankingConfig(epochs=args.epochs, seed=args.seed))
-    return {key: report[key] for key in ("best_epoch", "validation", "paired_user_bootstrap", "elapsed_seconds")}
+    by_tab = report["by_user_tab"]
+    return {
+        "best_epoch": report["best_epoch"],
+        "by_user_tab": {key: by_tab[key] for key in ("validation", "paired_user_bootstrap")},
+        **{key: report[key] for key in ("validation", "paired_user_bootstrap", "elapsed_seconds")},
+    }
+
+
+def _add_score_candidates(commands: argparse._SubParsersAction) -> None:
+    command = commands.add_parser(
+        "score-candidates", help="Score a saved retrieval pool with the two-tower and keep the best videos.")
+    _add_benchmark_paths(command)
+    _add_metadata_dir(command)
+    command.add_argument("--retrieval-run", type=Path, required=True, help="Existing retrieval benchmark directory.")
+    command.add_argument("--keep", type=int, default=30, help="Videos to keep per request (default: 30).")
+    command.set_defaults(run=_run_score_candidates)
+
+
+def _run_score_candidates(args: argparse.Namespace) -> dict:
+    with _needs_extra("ranking", {"numpy", "scipy", "torch", "faiss"}):
+        from recsys.re_ranking.stand_in_ranker import score_candidates
+    report = score_candidates(
+        args.splits_dir, args.catalog, args.metadata_dir, args.retrieval_run, args.output_dir, args.keep,
+        say=lambda message: print(message, file=sys.stderr, flush=True),
+    )
+    return {key: report[key] for key in ("requests", "pool_recall", "kept_recall", "elapsed_seconds")}
+
+
+def _add_benchmark_re_ranking(commands: argparse._SubParsersAction) -> None:
+    command = commands.add_parser(
+        "benchmark-re-ranking", help="Compare MMR, DPP, and SSD on the same scored candidates.")
+    _add_benchmark_paths(command)
+    _add_metadata_dir(command)
+    command.add_argument("--candidates-run", type=Path, required=True, help="Output directory of score-candidates.")
+    command.add_argument("--config", type=Path, required=True, help="Settings file, such as configs/re_ranking.yaml.")
+    command.add_argument("--seed", type=int, default=0, help="Resampling seed (default: 0).")
+    command.set_defaults(run=_run_benchmark_re_ranking)
+
+
+def _run_benchmark_re_ranking(args: argparse.Namespace) -> dict:
+    with _needs_extra("ranking", {"numpy", "scipy", "torch", "faiss"}):
+        from recsys.re_ranking.benchmark import ReRankingConfig, benchmark_re_ranking
+    report = benchmark_re_ranking(
+        args.splits_dir, args.catalog, args.metadata_dir, args.candidates_run, args.output_dir,
+        load_config(args.config, ReRankingConfig), args.seed,
+        say=lambda message: print(message, file=sys.stderr, flush=True),
+    )
+    return {key: report[key] for key in ("at_equal_variety", "milliseconds_per_request", "elapsed_seconds")}
 
 
 def _add_feed(commands: argparse._SubParsersAction) -> None:

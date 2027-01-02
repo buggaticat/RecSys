@@ -6,7 +6,7 @@
 - Let viewers go straight to a usable feed or type and confirm editable interests. Use popularity when both interests and history are empty. Carry both paths through replay and browser checks. See `docs/design/optional_interests.md`.
 - Compare topic-aware and global popularity in simulated onboarding, exact and HNSW retrieval on the same content vectors, two-tower pre-ranking versus scoring the full retrieved pool, and long-view ranking with and without the like prediction head.
 - Deliver a runnable benchmark, a report with baselines and uncertainty, and a local top-10 feed with replay and latency measurements. A well-supported null result completes the research milestone.
-- Start with one small end-to-end slice. Pin Pure, split the standard log chronologically, and evaluate a training-only popularity baseline before adding learned models.
+- Start with one small end-to-end slice. Pin Pure, split the standard log chronologically, and evaluate a popularity baseline that counts only strictly earlier long views before adding learned models.
 - Use `docs/project_plan.md` for scope and phase exit criteria, `docs/training_playbook.md` for experiment decisions and diagnostics, and `docs/design/system_design.md` for the production architecture exercise.
 
 ## Software engineering
@@ -15,7 +15,7 @@
 - Place code with the stage that owns it. The request stages are retrieval, filtering, pre-ranking, ranking, and re-ranking, with one folder each once they have code. Shared code goes in `data`, `models`, `evaluation`, or `serving`, and shared folders never import from a stage. Tests mirror the package folders.
 - Give a model its data and objective from outside, so another stage can train its own copy. See the [repository layout](README.md#repository-layout) for the pattern.
 - Keep shared interfaces for catalog eligibility, profile context, evaluation, and serving, and reuse feature transforms across offline and online scoring.
-- Prefer small changes with clear inputs and outputs. Use type hints on interfaces and explicit names for time units, splits, and metrics. Pass paths, seeds, and settings explicitly. Keep Windows and CPU execution working.
+- Prefer small changes with clear inputs and outputs. Use type hints on interfaces and explicit names for time units, splits, and metrics. Pass paths, seeds, and settings explicitly. Keep experiment settings and tuning ranges in YAML files under `configs/`, not in Python. Keep Windows and CPU execution working.
 - Validate external files and schema at the boundary. Report failed joins, missing IDs, and dropped rows with counts. Preserve legitimate repeat impressions. When a run can fail partway, publish outputs only after validation and keep retries from silently mixing artifacts.
 - Keep raw data, virtual environments, checkpoints, and generated run outputs out of Git. Never commit the plan, journal, playbook, designs, or research notes either. They are local files listed in `.gitignore`. Use small fixtures where needed for reproducible checks.
 - Verify through the normal CLI or API. For split boundaries, as-of joins, metrics, and artifact compatibility, add targeted regression checks as the behavior lands. Record the command used, the result, and consequential gaps. Use `recsys --help` as the scaffold smoke check.

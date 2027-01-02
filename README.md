@@ -13,7 +13,13 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m unittest discover -s tests -t .
 ```
 
-The extras add NumPy for the learned models and FastAPI for the browser demo. The full test suite needs all three.
+The extras add NumPy, SciPy, PyTorch, and FAISS for the learned models and FastAPI for the browser demo. The full test suite needs all three.
+
+That installs PyTorch for the processor. To train the two-tower on an NVIDIA card, replace it with the GPU build:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --force-reinstall "torch==2.16.0+cu132" --index-url https://download.pytorch.org/whl/cu132 --extra-index-url https://pypi.org/simple
+```
 
 ## Repository layout
 
@@ -23,16 +29,17 @@ The package has one folder per recommendation stage, on top of shared folders th
 | --- | --- |
 | `demo`, `serving` | The browser demo and the request-time feed |
 | `retrieval` | Channels (`popularity`, `itemcf`, `content`, `two_tower`), exact search, quota merging, and the channel experiment |
-| `filtering` | Hard rules that hide videos between retrieval and pre-ranking |
+| `filtering` | Hard rules that hide videos between retrieval and pre-ranking: `hard_filter` for one request, `batch` for many |
 | `ranking` | Ranking features and the fine-ranking benchmark |
-| `models` | The two-tower model with its training objectives, the factorization machine, and Adam |
+| `re_ranking` | MMR, DPP, and SSD, how alike two videos are, and the comparison between them |
+| `models` | The two-tower model with its training objectives, and the factorization machine |
 | `evaluation` | Recall with paired user bootstrap, GAUC, and nDCG@5 |
 | `data` | Splits, catalog eligibility, the impression log, user history, captions, and topics |
-| `artifacts.py`, `parallel.py` | Input fingerprints, all-or-nothing run folders, and the shared thread pool |
+| `config.py`, `artifacts.py`, `parallel.py` | Settings files, input fingerprints, all-or-nothing run folders, and the shared thread pool |
 
-Tests mirror these folders. Documents are in [`docs/`](docs/README.md).
+Tests mirror these folders. Settings files are in `configs/`; popularity, retrieval, and re-ranking use one each, and ranking still sets its own in code. Documents are in [`docs/`](docs/README.md).
 
-**To add a retrieval channel,** subclass `Channel` in `retrieval/channels`, implement `fit` and `score`, and register it in `retrieval/benchmark.py`.
+**To add a retrieval channel,** subclass `ScoreChannel` or `VectorChannel` in `retrieval/channels`, implement `fit` and `score` or `nearest`, and register it in `retrieval/benchmark.py`.
 
 **To reuse the two-tower for another stage,** train a separate copy with that stage's objective. Retrieval learns to pick a video from the whole catalog. Pre-ranking can learn from the observed `long_view` labels and score only its candidates:
 
@@ -58,63 +65,79 @@ The command writes four CSVs and a `manifest.json` with input SHA-256 hashes and
 ## Run the popularity benchmark
 
 ```powershell
-.\.venv\Scripts\recsys.exe benchmark-popularity --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --output-dir runs/popularity-pure-v1
+.\.venv\Scripts\recsys.exe benchmark-popularity --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --config configs/popularity.yaml --output-dir runs/popularity-recent-v3
 ```
 
-Each standard-validation long view gives one query and one observed target. The scorer ranks catalog videos by training long-view count, breaking ties by ascending video ID. A video is eligible when its upload day precedes the query day or it appeared in a strictly earlier standard impression. Validation labels determine the targets and leave the popularity counts fixed.
+Popularity recommends the videos with the most long views in the last two days. Settings are in [`configs/popularity.yaml`](configs/popularity.yaml): copy the file, change a value, and pass the copy to `--config`.
 
-The run saves `popularity.csv`, one result for each validation target in `validation_predictions.csv`, and input checksums, candidate coverage, and Recall@100 in `metrics.json`. The report shows recall across all positive queries and among eligible targets. Use a new output directory for each run.
+- **Test.** Each long view in the validation week is one request. It is a hit if the watched video is among the 100 recommended.
+- **Count.** The count moves with time. Each request sees only strictly earlier long views, including those from earlier in the validation week. Ties go to the lower video ID.
+- **Availability.** A video can be recommended after its upload day or once it has appeared in a strictly earlier standard impression.
+- **Seen videos.** The filter between retrieval and pre-ranking hides them, and the next most popular videos take their place. A skipped video returns 24 hours after it was last shown. A long-viewed one stays hidden.
+- **Not interested.** A video the person marked "not interested" (`is_hate` in the logs) never comes back, even when repeats are allowed.
 
-The reference run on full Pure standard validation achieved **20.65% Recall@100** with 8,081 hits across 39,132 long-view impressions. All validation targets were eligible and every query received 100 candidates.
+| Count long views from | Repeats allowed | Seen videos hidden permanently | Skipped videos return after a day |
+| --- | ---: | ---: | ---: |
+| All of training, then stop (earlier version) | 20.65% | 21.65% | 21.43% |
+| Every earlier day | 20.76% | 22.04% | not measured |
+| **Last 2 days** | 27.31% | 28.40% | **28.05%** |
 
-Add `--hide-seen` to apply the hard filter that runs between retrieval and pre-ranking. It skips videos shown to the same user strictly before the query and reads further down the list to fill the pool. `metrics.json` reports how many videos each rule removed per query, how many targets were hidden, and recall at 100, 200, and 300 up to `--k`.
-
-```powershell
-.\.venv\Scripts\recsys.exe benchmark-popularity --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --k 300 --hide-seen --output-dir runs/popularity-pool300-hide-seen-v1
-```
-
-| Pool size | No filter | Seen videos hidden |
-| --- | ---: | ---: |
-| 100 | 20.65% | 21.65% |
-| 200 | 29.26% | 30.16% |
-| 300 | 35.99% | 37.22% |
+Recall@100 on 39,132 validation long views. Two days was chosen on April 19–21, where one and two days were nearly tied. Letting skipped videos return costs 0.35 points (95% interval 0.25 to 0.45). It is a product choice, because people long-view a returning video about as often as a new one. The run saves `metrics.json` with its settings, one row per request in `validation_predictions.csv`, and the list as it stood when training ended in `popularity.csv`, which the feed uses. Use a new output directory for each run.
 
 ## Run the retrieval benchmark
 
 ```powershell
-.\.venv\Scripts\recsys.exe benchmark-retrieval --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --output-dir runs/retrieval-pure-v2
+.\.venv\Scripts\recsys.exe benchmark-retrieval --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --config configs/retrieval.yaml --output-dir runs/retrieval-pure-v7
 ```
 
-This adds retrieval channels one at a time while always returning 100 videos, so recall cannot rise just because more videos were fetched. It takes about eight minutes. `--channels popularity itemcf` runs a shorter ladder.
+Each channel hands over 150 videos, the lists are merged, and the filter hides some. The run adds channels one at a time and reports two recalls: one for a fixed list of 100 videos, which cannot rise just because more videos were fetched, and one for the whole filtered pool that pre-ranking receives. It took nine minutes with an RTX 4070 laptop GPU. `--channels popularity itemcf` runs a shorter ladder.
 
+- **Settings.** The candidate counts, the filter, ItemCF, and the two-tower read their settings from [`configs/retrieval.yaml`](configs/retrieval.yaml): copy the file, change a value, and pass the copy to `--config`. Content and merging still keep theirs in Python.
 - **Tuning.** Settings and quotas are chosen on April 19–21, the last three training days, separately for every set of channels. Models are then refitted on all of training and scored on validation. Test files stay sealed.
-- **Shared rules.** Every run leaves out videos the user was already shown. Requests see only strictly earlier long views. A request with no history gets popularity.
+- **Two-tower.** The user tower reads a person's last 256 long views with a four-layer transformer, then adds the hour, the feed tab, and the time since the last view. The video tower combines ID, creator, categories, tags, length, and upload type. It is designed for KuaiRand-27K: rare videos share ID vectors, and training compares each target with other targets and random videos, corrected for popularity. It uses the GPU when there is one.
+- **Search.** The two-tower's videos are searched with an exact FAISS index, which compares the user with every video. The other channels score every video directly.
+- **Shared rules.** Channels never hide videos themselves. The filter hides videos that are not out yet, were marked "not interested", were long-viewed before, or were shown in the last 24 hours. Requests see only strictly earlier long views. A request with no history gets popularity.
 - **Uncertainty.** Every interval resamples the same users for every run.
 
 ### Channel results on validation
 
-| Pool of 100 videos | Recall@100 | Change from the row above (95% interval) | Slots chosen |
+**A fixed list of 100,** for comparing channels fairly:
+
+| List of 100 videos | Recall@100 | Change from the row above (95% interval) | Slots chosen |
 | --- | --- | --- | --- |
-| Popularity, seen videos hidden | 21.65% | | 100 |
-| + ItemCF | 36.66% | +15.00 points (14.51 to 15.47) | ItemCF 100 |
-| + Content | 36.66% | 0 | Content 0 |
-| + Two-tower | **40.11%** | +3.46 points (3.03 to 3.88) | Two-tower 60, ItemCF 40 |
+| Popularity | 21.43% | | 100 |
+| + ItemCF | 35.31% | +13.88 points (13.39 to 14.34) | ItemCF 100 |
+| + Content | 35.31% | 0 | Content 0 |
+| + Two-tower | **40.00%** | +4.68 points (4.23 to 5.14) | Two-tower 70, ItemCF 30 |
 
-Popularity scores 20.65% when repeats are allowed. Both popularity numbers match `benchmark-popularity`, with and without `--hide-seen`.
+The first two-tower, a weighted average with one linear layer, reached 38.43% in the same place and 36.90% alone. The current one gains 1.57 points (1.14 to 1.99) and 2.27 points (1.79 to 2.73).
 
-The current plan pre-ranks a merged pool of 200–300 videos. These results are for 100, so quotas and gains still need measuring at 200 and 300.
+Letting skipped videos return after a day costs recall here. With the first two-tower it was 1.68 points (1.41 to 1.96) lower than hiding every seen video permanently.
+
+Popularity scores 20.65% when repeats are allowed. Popularity here still counts all of training and then stops, so these gains are measured against a weaker baseline than the current 28.05%. They need rerunning.
+
+**The pool pre-ranking receives,** with 150 videos per channel. It grows with every channel, so part of each gain comes from size:
+
+| Channels | Merged | Hidden as seen | Pool after the filter | Recall of the pool |
+| --- | ---: | ---: | ---: | ---: |
+| Popularity | 150 | 8 | 142 | 24.98% |
+| + ItemCF | 235 | 18 | 216 | 45.26% |
+| + Two-tower, without content | 305 | 20 | 285 | 58.51% |
+| All four | 363 | 20 | 342 | 60.53% |
+
+Sizes are averages per request. The plan is a pool of 200–300, which fits three channels. People with no history get popularity only, so their pool is at most 150.
 
 | Channel | Alone | Lost if removed from the full set |
 | --- | --- | --- |
-| Popularity | 21.65% | 0.45 points |
-| ItemCF | 36.20% | 0.99 points |
-| Content | 17.63% | 0 |
-| Two-tower | 38.68% | 3.46 points |
+| Popularity | 21.43% | 0.45 points |
+| ItemCF | 34.84% | 0.38 points |
+| Content | 17.35% | 0 |
+| Two-tower | 39.17% | 4.68 points |
 
 - **Popularity** gets no slots of its own but still fills short lists, mainly for people with no history.
-- **Content** helps popularity on its own (22.20% in a separate three-channel run) and adds nothing once ItemCF is present, so it can be left out of this pool.
-- **History** decides the gain. People with no earlier long view stay at popularity's 28.00%. People with one to four go from 21.72% to 38.53%.
-- **The biggest hits lose out.** Recall on videos with more than 1,000 training impressions falls from 82.03% to 72.84%, while recall on videos with 101 to 1,000 rises from 1.13% to 32.93%.
+- **Content** adds nothing to the fixed list once ItemCF is present. In the pool it adds 58 videos and 2.02 points of recall.
+- **History** decides the gain. People with no earlier long view stay at popularity's 28.32%. People with one to four go from 22.02% to 41.15%.
+- **The biggest hits lose out.** Recall on videos with more than 1,000 training impressions falls from 82.00% to 74.11%, while recall on videos with 101 to 1,000 rises from 0.78% to 32.37%.
 
 These are offline results on videos that Kuaishou chose to show. In a check on the tuning days, ItemCF also retrieved more of the videos people were shown and did not long-view (20.9%, against 13.3% for popularity), so part of the gain is predicting what gets shown. An online claim would need a live test.
 
@@ -123,10 +146,10 @@ These are offline results on videos that Kuaishou chose to show. In a check on t
 Run the popularity benchmark first, then use its existing output and the same catalog and split inputs.
 
 ```powershell
-.\.venv\Scripts\recsys.exe feed --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-pure-v1 --as-of 2022-04-22
+.\.venv\Scripts\recsys.exe feed --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-recent-v3 --as-of 2022-04-22
 ```
 
-The JSON response returns up to 10 video IDs and their training long-view counts. Ties go to the lower video ID. An earlier upload day or a prior training impression qualifies a video, and an explicit future upload date excludes it. The CLI interprets the supplied date as the start of the dataset's event day and checks that it follows the training window. If fewer videos qualify, the response includes the shortfall. It verifies the catalog and train file against the saved run and scans training once to establish earlier exposures. The result uses the offline KuaiRand catalog snapshot.
+The JSON response returns up to 10 video IDs and their long-view counts from the last two training days. Ties go to the lower video ID. An earlier upload day or a prior training impression qualifies a video, and an explicit future upload date excludes it. The CLI interprets the supplied date as the start of the dataset's event day and checks that it follows the training window. If fewer videos qualify, the response includes the shortfall. It verifies the catalog and train file against the saved run and scans training once to establish earlier exposures. The result uses the offline KuaiRand catalog snapshot.
 
 ## Run the browser demo
 
@@ -135,7 +158,7 @@ A local, TikTok-style vertical feed. A new viewer can type interests or skip, th
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[demo]"
 .\.venv\Scripts\recsys.exe fetch-metadata --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --output-dir data/raw/kuairand-supplement-pure
-.\.venv\Scripts\recsys.exe build-demo --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-pure-v1 --metadata-dir data/raw/kuairand-supplement-pure --as-of 2022-04-22 --output runs/demo-v1/bundle.json
+.\.venv\Scripts\recsys.exe build-demo --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --popularity-run runs/popularity-recent-v3 --metadata-dir data/raw/kuairand-supplement-pure --as-of 2022-04-22 --output runs/demo-v1/bundle.json
 .\.venv\Scripts\recsys.exe demo --bundle runs/demo-v1/bundle.json --database runs/demo-v1/sessions.sqlite
 ```
 
@@ -150,28 +173,71 @@ Open the printed address. The first three commands are one-time setup, and only 
 
 ## Run the ranking benchmark
 
-The CPU factorization machine predicts `long_view` from five categorical fields: user, video, author, feed tab, and a video-duration decile. It learns the duration cutoffs and category vocabularies from standard training only. Unknown categories use reserved field-specific slots. The comparator is the training video long-view rate smoothed toward the global rate with 20 prior impressions.
+The CPU factorization machine (FM) predicts `long_view` from five categorical fields: user, video, author, feed tab, and a video-duration decile. It learns the duration cutoffs and category vocabularies from standard training only. Unknown categories use reserved field-specific slots.
+
+It is compared with two popularity scores. **Smoothed popularity** is the video's training long-view rate, pulled toward the overall rate with 20 prior impressions. **Tab-aware popularity** adds how far the tab's log-odds of a long view sit from the overall log-odds, so it also knows the tab.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[ranking]"
-.\.venv\Scripts\recsys.exe benchmark-ranking --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --output-dir runs/ranking-pure-v1
+.\.venv\Scripts\recsys.exe benchmark-ranking --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --output-dir runs/ranking-pure-v3
 ```
 
-Both methods score every standard validation impression in source order, including repeat exposures. The benchmark uses stable source-order tie breaking for nDCG@5 and half-credit for tied scores in AUC. nDCG@5 averages all users, with zero for users without positives. GAUC averages users with both classes, weighted by their positive counts. The selection metric is the mean of GAUC and nDCG@5. Validation selects the retained epoch. Test logs stay sealed. [TechJam protocol](https://github.com/TimSeah/TikTokTechJam2026/blob/main/docs/problem_statement.md#24-available-resources--data) · [Starter-kit details](https://github.com/DhairyaKakkar/TikTok-TechJam-2026/blob/main/NOTES_STARTER_KIT.md)
+Every method scores every standard validation impression, including repeat exposures. The metrics are reported for two kinds of list:
 
-A completed run writes `metrics.json` with hyperparameters, input hashes, per-epoch metrics, validation slices, and paired user-bootstrap intervals. It saves the model arrays and encoder in `factorization_machine.npz`, and one row per impression in `validation_predictions.csv`. Use a new output directory for every run. These are logged-impression metrics and describe a different evaluation population from the retrieval Recall@100 benchmark.
+- **User and tab** decides the best epoch and which model wins. A list is what one person saw on one tab.
+- **User** is kept to compare with TechJam. A list is everything one person saw. About 40% of validation users saw several tabs, and among the five largest tabs the long-view rate runs from 3.5% (tab 0) to 46% (tab 4), so a model scores well here just by knowing the tab.
+
+GAUC averages the lists that have both classes, weighted by their positive counts, with half credit for tied scores. nDCG@5 averages all lists, with zero for lists without positives and ties kept in source order. The mean of the two is the selection metric. Test logs stay sealed. [TechJam protocol](https://github.com/TimSeah/TikTokTechJam2026/blob/main/docs/problem_statement.md#24-available-resources--data) · [Starter-kit details](https://github.com/DhairyaKakkar/TikTok-TechJam-2026/blob/main/NOTES_STARTER_KIT.md)
+
+A completed run writes `metrics.json` with hyperparameters, input hashes, per-epoch metrics, validation slices, and paired user-bootstrap intervals. The user-and-tab results are under `by_user_tab`. It saves the model arrays and encoder in `factorization_machine.npz`, and one row per impression in `validation_predictions.csv`. Use a new output directory for every run. These are logged-impression metrics and describe a different evaluation population from the retrieval Recall@100 benchmark.
 
 ### KuaiRand-Pure validation result
 
-The seed-0 run trained on 1,141,112 impressions and scored all 124,909 validation impressions from 22,377 users. It selected epoch 7 of 11 and finished in 104 seconds on CPU.
+The seed-0 run trained on 1,141,112 impressions and scored all 124,909 validation impressions from 22,377 users. It selected epoch 7 of 11 and finished in 88 seconds on CPU.
 
-| Model | GAUC | nDCG@5 | Mean |
-| --- | ---: | ---: | ---: |
-| Smoothed item popularity | 0.6387 | 0.5227 | 0.5807 |
-| Local factorization machine | 0.6671 | 0.5358 | 0.6015 |
-| Published TechJam validation reference | 0.6674 | 0.5357 | 0.6016 |
+| Lists | Model | GAUC | nDCG@5 | Mean |
+| --- | --- | ---: | ---: | ---: |
+| **User and tab** (34,173) | Popularity, smoothed or tab-aware | 0.5998 | 0.4186 | 0.5092 |
+| | Factorization machine | **0.6140** | **0.4221** | **0.5180** |
+| **User** (22,377) | Smoothed popularity | 0.6387 | 0.5227 | 0.5807 |
+| | Tab-aware popularity | 0.6560 | 0.5309 | 0.5935 |
+| | Factorization machine | 0.6671 | 0.5358 | 0.6015 |
+| | Published TechJam validation reference | 0.6674 | 0.5357 | 0.6016 |
 
-The local model improved the mean by **0.0207**, with a **95% paired user-bootstrap interval of +0.0184 to +0.0232** for the fixed checkpoint on this validation set. Those intervals describe the observed validation population after epoch selection. The overall gain did not hold on every surface. Tab 4 had validation nDCG@5 of 0.5457 for the FM and 0.5467 for popularity across 7,877 impressions. The [run metrics](runs/ranking-pure-v1/metrics.json) contain all duration and surface slices. All 124,909 logits reproduced from the saved weights and encoder. [Published TechJam reference](https://github.com/TimSeah/TikTokTechJam2026/blob/main/docs/problem_statement.md#24-available-resources--data)
+| Gain of the factorization machine in the mean | Difference | 95% paired user-bootstrap interval |
+| --- | ---: | ---: |
+| **User and tab, over popularity** | **+0.0088** | +0.0063 to +0.0112 |
+| User, over tab-aware popularity | +0.0080 | +0.0057 to +0.0103 |
+| User, over smoothed popularity | +0.0207 | +0.0184 to +0.0232 |
+
+**The model adds about 0.009 over popularity.** The +0.0207 reported earlier was mostly credit for knowing the tab. The two popularity scores tie on user-and-tab lists because the tab shift is the same for every video in a list. Compare values only between rows with the same kind of list, because shorter lists change the scale.
+
+The gain does not hold everywhere. On user-and-tab lists, popularity has the higher GAUC on tab 4 (by 0.0044 across 7,877 impressions), on videos of 18 to 30 seconds (0.0072 across 13,339), and on videos up to 7 seconds (0.0500 across 1,026). Slices have no intervals. The intervals above describe the fixed checkpoint on the same validation set that chose the epoch. The [run metrics](runs/ranking-pure-v3/metrics.json) contain all slices. [Published TechJam reference](https://github.com/TimSeah/TikTokTechJam2026/blob/main/docs/problem_statement.md#24-available-resources--data)
+
+## Compare the re-rankers
+
+MMR, DPP, and SSD each pick a page of 10 from the same 30 scored videos, trading score against variety. The fine ranker is not built yet, so the first command trains the two-tower to score the pool saved by the retrieval benchmark.
+
+```powershell
+.\.venv\Scripts\recsys.exe score-candidates --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --retrieval-run runs/retrieval-pure-v7 --output-dir runs/candidates-two-tower-v1
+.\.venv\Scripts\recsys.exe benchmark-re-ranking --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --candidates-run runs/candidates-two-tower-v1 --config configs/re_ranking.yaml --output-dir runs/re-ranking-v2
+```
+
+- **Similarity** is 0.4 for the same main category, 0.2 for the same creator, and 0.4 for overlapping categories and tags. These values and the weights are in [`configs/re_ranking.yaml`](configs/re_ranking.yaml) and have not been tuned.
+- **Equal variety.** The methods measure variety on different scales, so they are compared where their pages are equally varied on average.
+
+Recall@10 on 39,132 validation long views, from score order (variety 0.918) towards the most variety all three can reach (0.987). Score order gets 9.47%.
+
+| Share of the way | MMR | DPP | SSD | DPP minus MMR (95% interval) |
+| --- | ---: | ---: | ---: | ---: |
+| 25% | 9.40% | 9.41% | 9.39% | +0.01 points (-0.04 to 0.06) |
+| 50% | 9.29% | 9.33% | 9.26% | +0.04 points (-0.02 to 0.10) |
+| 75% | 9.13% | 9.20% | 9.06% | +0.07 points (-0.01 to 0.15) |
+
+MMR at weight 0.2 raises the main categories on a page from 6.6 to 7.8 and cuts neighbours that share one from 1.04 to 0.30, for 0.18 points of recall (0.05 to 0.30). MMR takes about 0.4 ms per request, DPP 1.1 ms, and SSD 1.4 ms.
+
+Recall only credits the one video Kuaishou showed. The comparison measures what variety costs and cannot show whether people like it.
+
 ## Explore KuaiRand-Pure
 
 Open [the executed notebook](notebooks/kuairand_pure_eda.ipynb) in VS Code or Jupyter to see the charts and aggregated results. The [EDA report](docs/reports/kuairand_pure_eda.md) explains the findings and the follow-up experiments they motivate.

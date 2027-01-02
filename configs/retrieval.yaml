@@ -1,0 +1,47 @@
+# Settings for the retrieval channels. A list holds values to try: each one is scored on the
+# last three training days (April 19-21), and the best is used.
+# Content and merging still keep their settings in Python.
+
+candidates:                         # What reaches pre-ranking: channels hand over, lists merge, then the filter hides.
+  per_channel: 150                  # Videos each channel hands over.
+  skipped_return_hours: 24          # Let a skipped video return this long after it was last shown. null never does.
+                                    # A long-viewed video stays hidden. Keep this the same as in popularity.yaml.
+
+itemcf:                             # Recommend what the same people also long-viewed.
+  watched_power: 0.5                # Popularity adjustment for the video already watched. 0 is none, 1 is full.
+  target_powers: [0.4, 0.5, 0.6]    # Popularity adjustment for the video being recommended.
+  recent_views: 50                  # Score from this many of the person's latest long views.
+  half_life: 20                     # A long view counts half as much for every 20 newer ones.
+
+two_tower:                          # A trained model that turns each person and each video into a vector.
+  # Video tower: ID + creator + labels (categories and tags) + length + upload type -> layers -> vector.
+  size: 64                          # Numbers in each final vector.
+  id_size: 64                       # Numbers for each video ID and each creator.
+  label_size: 32                    # Numbers for each label, length, upload type, hour, tab and time gap.
+  video_layers: [256, 128]          # Hidden layers of the video tower.
+  own_vector_views: 5               # Videos and creators with fewer training long views share ID vectors.
+  shared_video_slots: 1024          # How many vectors the rare videos share. Raise this for 27K.
+  shared_creator_slots: 1024        # The same for creators.
+
+  # User tower: recent long views -> transformer -> + hour, tab, time since last view -> layers -> vector.
+  history: 256                      # Read this many of the person's latest long views. Must be even.
+  width: 128                        # Numbers for each long view inside the transformer.
+  blocks: 4                         # Transformer layers.
+  heads: 4                          # Attention heads in each layer.
+  user_layers: [128]                # Hidden layers after the transformer.
+
+  # Training: find the next long view among the batch's other targets and some random videos.
+  temperature: 0.05                 # Scores are divided by this. Lower focuses on the hardest wrong answers.
+  random_videos: 4096               # Random wrong answers in each step.
+  batch: 4096                       # About how many long views to predict in each step.
+  per_window: 64                    # At most this many from one stretch of history, so heavy viewers don't dominate.
+  dropout: 0.1                      # Randomly blanks this share of values while training, to limit memorizing.
+  rate: 0.001                       # Step size for the layers.
+  embedding_rate: 0.003             # Step size for the lookup tables.
+  decay: 0.01                       # Shrinks weights a little each step, to limit memorizing.
+  max_epochs: 20                    # Passes over the data to try. Each one is scored, and the best is used.
+  device: auto                      # auto uses the GPU when there is one. Or cpu, or cuda.
+
+  # Search: a FAISS index description. Flat checks every video. IVF4096,PQ32 groups and compresses them for 27K.
+  index: Flat
+  index_search: ""                  # Settings for that index, such as nprobe=64 to check 64 groups.
