@@ -23,7 +23,7 @@ OUT = HERE / "figures"
 SPLITS = ROOT / "data/processed/kuairand-pure-v1"
 CATALOG = ROOT / "data/raw/kuairand-pure/video_features_basic_pure.csv"
 POPULARITY = ROOT / "runs/popularity-pure-v1"
-RANKING = ROOT / "runs/ranking-pure-v1"
+RANKING = ROOT / "runs/ranking-pure-v3"
 BUNDLE = ROOT / "runs/demo-v2/bundle.json"
 
 BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
@@ -185,9 +185,11 @@ def main():
     save(fig, "popularity_slices")
 
     # 6. Factorization machine training curve
-    history = pd.DataFrame(rank_metrics["epoch_history"]).set_index("epoch")
+    by_tab = rank_metrics["by_user_tab"]  # Lists of one user on one tab, which choose the epoch.
+    history = pd.DataFrame([{**epoch["by_user_tab"], "epoch": epoch["epoch"], "train_log_loss": epoch["train_log_loss"]}
+                            for epoch in rank_metrics["epoch_history"]]).set_index("epoch")
     best = rank_metrics["best_epoch"]
-    base = rank_metrics["validation"]["smoothed_popularity"]
+    base = by_tab["validation"]["tab_aware_popularity"]
     fig, axes = plt.subplots(1, 3, figsize=(6.5, 2.1), layout="constrained")
     for ax, key, title in zip(axes, ("train_log_loss", "GAUC", "nDCG@5"),
                               ("Training log loss", "Validation GAUC", "Validation nDCG@5")):
@@ -197,7 +199,7 @@ def main():
                     xytext=(0, 9), textcoords="offset points",
                     ha="center", fontsize=7.5)
         if key in base:
-            reference(ax, base[key], f"smoothed popularity {base[key]:.4f}")
+            reference(ax, base[key], f"popularity {base[key]:.4f}")
             low, high = min(base[key], history[key].min()), history[key].max()
             ax.set_ylim(low - .12 * (high - low), high + .22 * (high - low))
         ax.set(title=title, xlabel="Epoch", xticks=[1, 4, 7, 10])
@@ -205,16 +207,16 @@ def main():
     save(fig, "fm_training")
 
     # 7. FM minus popularity by slice
-    slices = rank_metrics["validation_slices"]
+    slices = by_tab["validation_slices"]
     labels, gauc, ndcg = [], [], []
 
     def add(label, block):
-        fm, pop = block["factorization_machine"], block["smoothed_popularity"]
+        fm, pop = block["factorization_machine"], block["tab_aware_popularity"]
         labels.append(f"{label}  (n={fm['rows']:,})")
         gauc.append(fm["GAUC"] - pop["GAUC"])
         ndcg.append(fm["nDCG@5"] - pop["nDCG@5"])
 
-    add("All impressions", rank_metrics["validation"])
+    add("All impressions", by_tab["validation"])
     for tab, block in slices["tab"].items():
         add(f"Tab {tab}", block)
     for key, name in zip(list(slices["duration_ms"])[1:], DURATION_LABELS):
