@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from recsys.data import prepare_splits
+from recsys.data.splits import prepare_splits
 
 FIELDS = ["user_id", "video_id", "date", "time_ms", "long_view", "is_rand", "tab"]
 EARLY = "log_standard_4_08_to_4_21_pure.csv"

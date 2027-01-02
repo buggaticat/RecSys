@@ -8,10 +8,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from recsys.data.topics import BY_ID, resolve
 from recsys.demo.bundle import Bundle
 from recsys.demo.recommend import recommend
 from recsys.demo.store import Store
-from recsys.topics import BY_ID, resolve
 
 LONG_VIEW_MS = 18_000  # KuaiRand's rule: 18 seconds, or completion for shorter videos.
 

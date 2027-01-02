@@ -2,7 +2,7 @@
 
 **20 December 2026 · Phase 1 · Prepared data `kuairand-pure-v1`**
 
-The [executed notebook](kuairand_pure_eda.ipynb) analyzes all **1,266,021 standard training and validation impressions**. It includes the code, five charts, and tables behind this report. Test counts below come from the split manifest. Both test CSVs remained unopened.
+The [executed notebook](../../notebooks/kuairand_pure_eda.ipynb) analyzes all **1,266,021 standard training and validation impressions**. It includes the code, five charts, and tables behind this report. Test counts below come from the split manifest. Both test CSVs remained unopened.
 
 ## What we found
 
@@ -109,4 +109,4 @@ The standard log reflects the exposure policy that collected it. Recall@100 desc
 
 ## Reproduce the analysis
 
-Open [the notebook](kuairand_pure_eda.ipynb) in VS Code and choose a Python kernel with pandas, NumPy, Matplotlib and IPython. Use the [repository commands](../README.md#explore-kuairand-pure) to prepare the inputs and recreate the existing baseline if needed. Choose **Run All**. The reference execution used Python 3.13.9. All outputs come from the full development files. The report uses the existing popularity predictions and changes neither the model nor the split.
+Open [the notebook](../../notebooks/kuairand_pure_eda.ipynb) in VS Code and choose a Python kernel with pandas, NumPy, Matplotlib and IPython. Use the [repository commands](../../README.md#explore-kuairand-pure) to prepare the inputs and recreate the existing baseline if needed. Choose **Run All**. The reference execution used Python 3.13.9. All outputs come from the full development files. The report uses the existing popularity predictions and changes neither the model nor the split.

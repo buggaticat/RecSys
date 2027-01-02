@@ -9,9 +9,9 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from recsys.feed import eligible_popularity
-from recsys.metadata import read_video_text
-from recsys.topics import BY_ID, TOPIC_VERSION, video_topics
+from recsys.data.metadata import read_video_text
+from recsys.data.topics import BY_ID, TOPIC_VERSION, video_topics
+from recsys.serving.feed import eligible_popularity
 
 # Official account mentions carry a platform ID, for example "@快手热点(O40300129)".
 _ACCOUNT_ID = re.compile(r"\(O\d+\)")

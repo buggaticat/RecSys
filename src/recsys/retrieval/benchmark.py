@@ -1,0 +1,92 @@
+"""Run the retrieval channel comparison on standard validation and publish the result."""
+
+import csv
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import asdict
+from functools import partial
+from pathlib import Path
+from time import perf_counter
+
+import numpy as np
+
+from recsys.artifacts import InputFiles, fingerprint, publish_directory, require_new, source_fingerprints, write_json
+from recsys.data.log import read_log
+from recsys.data.splits import TRAIN, VALIDATION
+from recsys.data.topic_vectors import read_topics, topic_vectors
+from recsys.models.two_tower import TwoTowerConfig
+from recsys.retrieval.channels.content import Content
+from recsys.retrieval.channels.itemcf import ItemCF
+from recsys.retrieval.channels.popularity import Popularity
+from recsys.retrieval.channels.two_tower import TwoTowerChannel
+from recsys.retrieval.experiment import ExperimentResult, RetrievalConfig, RetrievalExperiment
+from recsys.retrieval.tuning import EpochSearch, GridSearch, Search
+
+CHANNELS = ("popularity", "itemcf", "content", "two_tower")
+MAX_EPOCHS = 8
+RULES = (
+    "Same pool size for every run. Videos already shown to the user are left out unless the run says "
+    "repeats are allowed. History is strictly earlier than the request. Settings and quotas are chosen "
+    "on the last training days, then models are refitted on all of training."
+)
+
+
+def channel_searches(topics: np.ndarray, seed: int) -> dict[str, Search]:
+    """Say how to tune each channel. Add a new channel here and to CHANNELS."""
+    return {
+        "popularity": GridSearch(Popularity),
+        "itemcf": GridSearch(ItemCF, "target_power", (0.4, 0.5, 0.6)),
+        "content": GridSearch(partial(Content, topics), "popularity_power", (0.0, 0.5, 1.0)),
+        "two_tower": EpochSearch(partial(TwoTowerChannel, topics, config=TwoTowerConfig(seed=seed)), MAX_EPOCHS),
+    }
+
+
+def benchmark_retrieval(
+    splits_dir: Path, catalog_path: Path, metadata_dir: Path, output_dir: Path, names: Sequence[str] = CHANNELS,
+    config: RetrievalConfig = RetrievalConfig(), say: Callable[[str], None] = lambda message: None,
+) -> dict:
+    """Add the named channels in order and publish a replayable report."""
+    require_new(output_dir)
+    if not names or len(set(names)) != len(names) or not set(names) <= set(CHANNELS) or names[0] != "popularity":
+        raise ValueError(f"Choose distinct channels, popularity first, from: {', '.join(CHANNELS)}.")
+    started = perf_counter()
+    inputs = InputFiles({
+        TRAIN: splits_dir / f"{TRAIN}.csv", VALIDATION: splits_dir / f"{VALIDATION}.csv",
+        "video_catalog": catalog_path, "video_topics": metadata_dir / "video_text.csv",
+    })
+    source = source_fingerprints("data", "evaluation", "models", "retrieval")
+    topics = read_topics(catalog_path, metadata_dir)
+    log = read_log(splits_dir, catalog_path)
+    say(f"Read {len(log.user):,} standard impressions")
+
+    experiment = RetrievalExperiment(log, config, say)
+    searches = channel_searches(topic_vectors(log.video_ids, topics), config.seed)
+    for name in names:
+        experiment.add_channel(name, searches[name])
+    result = experiment.evaluate()
+    inputs.check_unchanged()
+    report = {
+        "schema_version": 1, "dataset": "KuaiRand-Pure", "label": "long_view", "inputs": inputs.record,
+        "training_split": TRAIN, "evaluation_split": VALIDATION, "rules": RULES, "config": asdict(config),
+        "impressions_outside_catalog": int((log.item < 0).sum()), **result.report,
+        "environment": {"python": sys.version.split()[0], "numpy": np.__version__, "device": "cpu"},
+        "implementation_sha256": source,
+    }
+    with publish_directory(output_dir) as pending:
+        _write_candidates(pending, result, log.video_ids, names)
+        report["artifacts"] = {path.name: fingerprint(path) for path in sorted(pending.iterdir())}
+        report["elapsed_seconds"] = round(perf_counter() - started, 1)
+        write_json(pending / "metrics.json", report)
+    return report
+
+
+def _write_candidates(folder: Path, result: ExperimentResult, video_ids: np.ndarray, names: Sequence[str]) -> None:
+    videos = np.append(video_ids, -1)  # Position -1 is padding or a video outside the catalog.
+    requests = result.requests
+    with (folder / "validation_hits.csv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("impression_id", "target_video_id", *result.hits))
+        writer.writerows(zip(requests.impression_id, videos[requests.target],
+                             *(hits.astype(int) for hits in result.hits.values()), strict=True))
+    np.savez_compressed(folder / "validation_pool.npz", impression_id=requests.impression_id.astype("S"),
+                        video_id=videos[result.pool], source=result.source, source_names=np.array(names))

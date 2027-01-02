@@ -1,7 +1,5 @@
-"""Hand-worked cases for the demo's metadata join, topics, feed mix, and API."""
+"""Hand-worked cases for the demo's feed mix, API, and bundle."""
 
-import csv
-import io
 import json
 import tempfile
 import unittest
@@ -9,11 +7,10 @@ from collections import Counter
 from importlib.util import find_spec
 from pathlib import Path
 
+from recsys.data.topics import TOPIC_VERSION
 from recsys.demo.bundle import Bundle, Video, load_bundle
 from recsys.demo.recommend import recommend
 from recsys.demo.store import Store
-from recsys.metadata import CATEGORY_COLUMNS, SOURCES, fetch_metadata, read_video_text
-from recsys.topics import TOPIC_VERSION, TOPICS, resolve, video_topics
 
 HAS_API = all(find_spec(name) for name in ("fastapi", "httpx"))
 
@@ -63,87 +60,6 @@ class RecommendTest(unittest.TestCase):
                          [(2, "popularity"), (6, "history"), (3, "popularity")])
         self.assertEqual(page[1]["reason"], "Because you liked or watched Dogs")
         self.assertEqual(self.ids(history=[(1, "not_interested")], exclude=[1])[:5], [2, 3, 4, 5, 7])
-
-
-class TopicTest(unittest.TestCase):
-    counts = Counter({topic.id: 5 for topic in TOPICS})
-
-    def labels(self, phrase: str) -> list[str]:
-        return [match["label"] for match in resolve(phrase, self.counts)]
-
-    def test_resolves_supported_phrases(self) -> None:
-        for phrase, expected in (("Basketball drills!", "Basketball"), ("篮球", "Basketball"), ("basket", "Basketball"),
-                                 ("我想看猫", "Cats"), ("baskeball", "Basketball"), ("recipes", "Cooking")):
-            with self.subTest(phrase):
-                self.assertEqual(self.labels(phrase)[0], expected)
-        self.assertCountEqual(self.labels("cats and dogs"), ["Cats", "Dogs"])
-        self.assertEqual(self.labels("car"), ["Cars"])
-
-    def test_leaves_unsupported_or_empty_topics_unmatched(self) -> None:
-        for phrase in ("underwater welding", "asdf", "", "!!!", "a"):
-            with self.subTest(phrase):
-                self.assertEqual(self.labels(phrase), [])
-        self.assertEqual(resolve("basketball", {}), [])
-
-    def test_definitions_are_unique_and_low_confidence_is_dropped(self) -> None:
-        self.assertEqual(len({t.id for t in TOPICS}), len(TOPICS))
-        names = [(t.level, name) for t in TOPICS for name in t.names]
-        self.assertEqual(len(set(names)), len(names))
-        row = {f"category_{i}": "" for i in range(1, 5)} | {f"category_{i}_prob": "" for i in range(1, 5)}
-        row |= {"category_1": "运动", "category_1_prob": "0.9", "category_3": "篮球", "category_3_prob": "0.4"}
-        self.assertEqual(video_topics(row), ("sports",))
-
-
-class MetadataTest(unittest.TestCase):
-    def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-        self.catalog = self.root / "catalog.csv"
-        self.catalog.write_text("video_id,video_duration\n0,1000\n1,\n2,3000\n", encoding="utf-8")
-
-    def fetch(self, captions: list, category_ids=(0, 1, 2, 3)) -> dict:
-        def table(header, rows) -> io.StringIO:
-            stream = io.StringIO(newline="")
-            writer = csv.writer(stream)
-            writer.writerows([header, *rows])
-            stream.seek(0)
-            return stream
-
-        header = sorted(CATEGORY_COLUMNS)
-        values = {"first_level_category_name": "运动", "first_level_category_prob": "0.9"}
-        sources = {
-            SOURCES["captions"]: table(("final_video_id", "caption", "show_cover_text", "duration"), captions),
-            SOURCES["categories"]: table(header, [
-                [i if column == "final_video_id" else values.get(column, "UNKNOWN") for column in header]
-                for i in category_ids]),
-        }
-        return fetch_metadata(self.catalog, self.root / "out", sources.__getitem__)
-
-    def test_joins_and_stops_after_last_catalog_video(self) -> None:
-        # The row after ID 3 is malformed, so reading it would fail.
-        report = self.fetch([(0, "one,\ntwo", "UNKNOWN", 1000), (2, "", "cover", 3000), (3, "x", "", 1), ("bad",)])
-        rows = list(read_video_text(self.root / "out" / "video_text.csv"))
-        self.assertEqual([(r["video_id"], r["caption"], r["cover_text"], r["category_1"], r["category_2"]) for r in rows],
-                         [("0", "one, two", "", "运动", ""), ("1", "", "", "运动", ""), ("2", "", "cover", "运动", "")])
-        self.assertEqual((report["missing_caption_rows"], report["empty_captions"], report["durations_compared"]), (1, 2, 2))
-
-    def test_rejoins_captions_split_by_an_unquoted_comma(self) -> None:
-        # The release leaves the caption's second part in the duration column, and the
-        # duration, or a third part, in the cover-text column. "32" is a real cover text.
-        report = self.fetch([(0, "one", "1000.0", " two #tag"), (1, "a", "c", "b"), (2, "plain", "32", 3000)])
-        rows = list(read_video_text(self.root / "out" / "video_text.csv"))
-        self.assertEqual([(r["caption"], r["cover_text"]) for r in rows],
-                         [("one, two #tag", ""), ("a,b,c", ""), ("plain", "32")])
-        self.assertEqual((report["comma_split_captions_rejoined"], report["rejoined_captions_possibly_truncated"],
-                          report["durations_compared"], report["duration_mismatches"]), (2, 1, 2, 0))
-
-    def test_rejects_wrong_ids_and_unsorted_files(self) -> None:
-        for captions, message in (([(0, "a", "", 5), (2, "b", "", 9)], "ID mapping"),
-                                  ([(2, "b", "", 3000), (0, "a", "", 1000)], "ascending")):
-            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
-                self.fetch(captions)
-            self.assertFalse((self.root / "out").exists())
 
 
 @unittest.skipUnless(HAS_API, "needs the demo and test extras")
