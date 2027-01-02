@@ -179,3 +179,18 @@ Popularity should mean recent popularity. The earlier baseline added up all 14 t
 ## 2026-12-28 — Publish the planning documents without personal details
 
 The plan, this journal, the playbook, the designs, and the research notes are in the repository again, because review and planning agents that run on GitHub need them. We first removed personal details about the author and other people, local paths, and session IDs. Commit IDs in this journal refer to the current history.
+
+## 2026-12-28 21:15 SGT — Test and tune the pull request reviewer
+
+An agent now reviews each pull request on GitHub. Its first two reviews of project code gave false alarms. For pull request 1 it was told to use a test command that branch does not support. For pull request 2 it blamed an old branch for removing a rule that had only been added to `main` later.
+
+We built 13 cases with known answers from pull requests 1, 2, 3, 5, and 6: six good changes and seven with a planted mistake that the existing tests miss, such as validation labels leaking into a baseline. We ran the reviewer on a laptop with the model it uses on GitHub, three times per case. The first seven cases guided the changes, and the other six were new.
+
+| Reviewer | Passed good changes | Caught planted mistakes |
+|---|---|---|
+| Before, first seven cases | 7 of 9 | 11 of 12, one run gave no report |
+| After, all 13 cases | 18 of 18 | 20 of 21, one run timed out |
+
+The reviewer now judges only what merging would change, confirms a problem before blocking, and keeps its verdict consistent with its findings. Removing a project rule without saying so blocks a merge. The timed-out case passed when rerun.
+
+**Limits.** One of the two earlier false alarms came from the laptop setup, which refused commands that GitHub allows. An intermediate version also got every new case right, so these cases do not show that the last wording changes helped. The planted mistakes were small and written by the same assistant, so real ones may be harder to spot. [Reviewer](../.github/workflows/agent-review.yml)
