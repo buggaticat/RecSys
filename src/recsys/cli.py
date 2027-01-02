@@ -10,11 +10,11 @@ from datetime import date
 from importlib.metadata import version
 from pathlib import Path
 
-from recsys.config import load_config
-from recsys.data.metadata import fetch_metadata
+from recsys.data.captions_and_categories import fetch_metadata
 from recsys.data.splits import prepare_splits
-from recsys.retrieval.popularity_baseline import PopularityConfig, benchmark_popularity
-from recsys.serving.feed import empty_profile_feed
+from recsys.retrieval.popularity_benchmark import PopularityConfig, benchmark_popularity
+from recsys.serving.popularity_feed import empty_profile_feed
+from recsys.yaml_settings import load_config
 
 
 def main() -> None:
@@ -27,7 +27,8 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command")
     for add_command in (
         _add_prepare_splits, _add_benchmark_popularity, _add_benchmark_retrieval, _add_benchmark_ranking,
-        _add_score_candidates, _add_benchmark_re_ranking, _add_feed, _add_fetch_metadata, _add_build_demo, _add_demo,
+        _add_benchmark_lightgbm, _add_score_candidates, _add_benchmark_re_ranking, _add_feed, _add_fetch_metadata,
+        _add_build_demo, _add_demo,
     ):
         add_command(commands)
     args = parser.parse_args()
@@ -72,8 +73,8 @@ def _add_benchmark_retrieval(commands: argparse._SubParsersAction) -> None:
 
 def _run_benchmark_retrieval(args: argparse.Namespace) -> dict:
     with _needs_extra("ranking", {"numpy", "scipy", "torch", "faiss"}):
-        from recsys.retrieval.benchmark import CHANNELS, ChannelConfigs, benchmark_retrieval
-        from recsys.retrieval.experiment import RetrievalConfig
+        from recsys.retrieval.channel_benchmark import CHANNELS, ChannelConfigs, benchmark_retrieval
+        from recsys.retrieval.channel_comparison import RetrievalConfig
     report = benchmark_retrieval(
         args.splits_dir, args.catalog, args.metadata_dir, args.output_dir,
         load_config(args.config, ChannelConfigs), args.channels or CHANNELS, RetrievalConfig(seed=args.seed),
@@ -93,7 +94,7 @@ def _add_benchmark_ranking(commands: argparse._SubParsersAction) -> None:
 
 def _run_benchmark_ranking(args: argparse.Namespace) -> dict:
     with _needs_extra("ranking", {"numpy"}):
-        from recsys.ranking.benchmark import RankingConfig, benchmark_ranking
+        from recsys.ranking.factorization_machine_benchmark import RankingConfig, benchmark_ranking
     report = benchmark_ranking(args.splits_dir, args.catalog, args.output_dir,
                                RankingConfig(epochs=args.epochs, seed=args.seed))
     by_tab = report["by_user_tab"]
@@ -102,6 +103,29 @@ def _run_benchmark_ranking(args: argparse.Namespace) -> dict:
         "by_user_tab": {key: by_tab[key] for key in ("validation", "paired_user_bootstrap")},
         **{key: report[key] for key in ("validation", "paired_user_bootstrap", "elapsed_seconds")},
     }
+
+
+def _add_benchmark_lightgbm(commands: argparse._SubParsersAction) -> None:
+    command = commands.add_parser(
+        "benchmark-lightgbm", help="Tune LightGBM rankers on watch history and score standard validation.")
+    _add_benchmark_paths(command)
+    _add_metadata_dir(command)
+    command.add_argument("--baseline-run", type=Path, required=True, help="Output directory of benchmark-ranking.")
+    command.add_argument("--config", type=Path, required=True, help="Settings file, such as configs/light_gbm.yaml.")
+    command.set_defaults(run=_run_benchmark_lightgbm)
+
+
+def _run_benchmark_lightgbm(args: argparse.Namespace) -> dict:
+    with _needs_extra("ranking", {"numpy", "lightgbm", "duckdb"}):
+        from recsys.ranking.light_gbm import LightGBMConfig
+        from recsys.ranking.light_gbm_benchmark import benchmark_light_gbm
+    report = benchmark_light_gbm(
+        args.splits_dir, args.catalog, args.metadata_dir, args.baseline_run, args.output_dir,
+        load_config(args.config, LightGBMConfig), say=lambda message: print(message, file=sys.stderr, flush=True),
+    )
+    return {"chosen": report["chosen"], "elapsed_seconds": report["elapsed_seconds"],
+            **{view: {key: result[key] for key in ("mean_over_seeds", "baselines")}
+               for view, result in report["validation"].items()}}
 
 
 def _add_score_candidates(commands: argparse._SubParsersAction) -> None:
@@ -137,7 +161,7 @@ def _add_benchmark_re_ranking(commands: argparse._SubParsersAction) -> None:
 
 def _run_benchmark_re_ranking(args: argparse.Namespace) -> dict:
     with _needs_extra("ranking", {"numpy", "scipy", "torch", "faiss"}):
-        from recsys.re_ranking.benchmark import ReRankingConfig, benchmark_re_ranking
+        from recsys.re_ranking.re_ranking_benchmark import ReRankingConfig, benchmark_re_ranking
     report = benchmark_re_ranking(
         args.splits_dir, args.catalog, args.metadata_dir, args.candidates_run, args.output_dir,
         load_config(args.config, ReRankingConfig), args.seed,
@@ -172,7 +196,7 @@ def _add_build_demo(commands: argparse._SubParsersAction) -> None:
 
 
 def _run_build_demo(args: argparse.Namespace) -> dict:
-    from recsys.demo.bundle import build_bundle
+    from recsys.demo.video_cards import build_bundle
 
     return build_bundle(args.splits_dir, args.catalog, args.popularity_run, args.metadata_dir, args.as_of, args.output)
 
@@ -190,8 +214,8 @@ def _run_demo(args: argparse.Namespace) -> None:
         import uvicorn
 
         from recsys.demo.app import create_app
-    from recsys.demo.bundle import load_bundle
-    from recsys.demo.store import Store
+    from recsys.demo.session_store import Store
+    from recsys.demo.video_cards import load_bundle
 
     app = create_app(load_bundle(args.bundle), Store(args.database))
     print(f"RecSys demo: http://127.0.0.1:{args.port}  (Ctrl+C to stop)", flush=True)

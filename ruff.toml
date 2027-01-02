@@ -16,7 +16,7 @@ ignore = [
 ]
 
 [lint.per-file-ignores]
-"src/recsys/data/topics.py" = ["E501"]  # One topic per line reads as a table.
+"src/recsys/data/interest_topics.py" = ["E501"]  # One topic per line reads as a table.
 "docs/**/make_figures.py" = ["E501", "E731"]
 
 [lint.isort]

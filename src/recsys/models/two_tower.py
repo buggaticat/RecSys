@@ -16,12 +16,12 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional
 
-from recsys.data.history import History
-from recsys.data.log import Requests
+from recsys.data.impression_log import Requests
 from recsys.data.video_inputs import LENGTHS, VideoInputs, shared_slots
-from recsys.models import watch_windows
-from recsys.models.objectives import Objective
-from recsys.models.watch_windows import GAPS, TABS, WATCHED_EDGES, Windows
+from recsys.data.watch_history import History
+from recsys.models import watch_history_windows
+from recsys.models.two_tower_objectives import Objective
+from recsys.models.watch_history_windows import GAPS, TABS, WATCHED_EDGES, Windows
 
 ENCODE_USERS = 512
 ENCODE_VIDEOS = 8192
@@ -157,7 +157,7 @@ class TwoTower(nn.Module):
         for first in range(0, len(known), ENCODE_USERS):
             rows = known[first:first + ENCODE_USERS]
             some = requests[rows]
-            start, place = watch_windows.latest(some, history, self.config.history)
+            start, place = watch_history_windows.latest(some, history, self.config.history)
             with self._fast():
                 vectors[rows] = self.encode_users(self._load(some, history, start, place)).cpu().numpy()
         return vectors
@@ -185,7 +185,7 @@ class TwoTower(nn.Module):
         Every request needs at least one earlier long view in `history`.
         """
         config = self.config
-        start, place, known = watch_windows.plan(requests, history, config.history)
+        start, place, known = watch_history_windows.plan(requests, history, config.history)
         if not known.all():
             raise ValueError("Every training request needs an earlier long view.")
         tables = [module.weight for module in self.modules() if isinstance(module, nn.Embedding | nn.EmbeddingBag)]
@@ -197,7 +197,7 @@ class TwoTower(nn.Module):
         for _ in range(epochs):
             self.train()
             total = count = 0
-            for rows in watch_windows.batches(start, config.batch, config.per_window, self._rng):
+            for rows in watch_history_windows.batches(start, config.batch, config.per_window, self._rng):
                 windows = self._load(requests[rows], history, start[rows], place[rows])
                 with self._fast():
                     loss = objective.loss(rows, self.encode_users(windows), self.encode_videos, config.temperature)
@@ -213,7 +213,7 @@ class TwoTower(nn.Module):
             yield total / count
 
     def _load(self, requests: Requests, history: History, start: np.ndarray, place: np.ndarray) -> Windows:
-        return watch_windows.load(requests, history, start, place, self.device)
+        return watch_history_windows.load(requests, history, start, place, self.device)
 
     def _fast(self) -> torch.autocast:
         """Use 16-bit numbers on the GPU, which halves its memory use. The CPU keeps 32-bit ones."""

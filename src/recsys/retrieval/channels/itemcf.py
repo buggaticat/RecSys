@@ -5,9 +5,9 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import sparse
 
-from recsys.data.history import History, RecentViews
-from recsys.data.log import Log, Requests
-from recsys.retrieval.channels.base import ScoreChannel, only_positive
+from recsys.data.impression_log import Log, Requests
+from recsys.data.watch_history import History, RecentViews
+from recsys.retrieval.channels.channel_interface import ScoreChannel, only_positive
 
 
 @dataclass(frozen=True)

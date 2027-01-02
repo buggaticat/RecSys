@@ -5,11 +5,11 @@ import unittest
 import numpy as np
 import torch
 
-from recsys.data.history import History
-from recsys.data.log import impression_requests, long_view_requests
-from recsys.models import watch_windows
-from recsys.models.objectives import LabelLogLoss, SampledSoftmax
+from recsys.data.impression_log import impression_requests, long_view_requests
+from recsys.data.watch_history import History
+from recsys.models import watch_history_windows
 from recsys.models.two_tower import TwoTower, TwoTowerConfig
+from recsys.models.two_tower_objectives import LabelLogLoss, SampledSoftmax
 from tests.helpers import make_log, make_videos, tower_config
 
 VIDEOS = 6
@@ -36,10 +36,10 @@ class TwoTowerTest(unittest.TestCase):
     def test_training_and_serving_agree_and_ignore_everything_later(self) -> None:
         # Training reads many requests from one pass over a window. Serving reads one request at a time.
         requests, model = self.known(long_view_requests(self.log, np.ones(240, dtype=bool))), self.model(history=64)
-        start, place, _ = watch_windows.plan(requests, self.history, 64)
+        start, place, _ = watch_history_windows.plan(requests, self.history, 64)
         model.eval()
         with torch.inference_mode():
-            windows = watch_windows.load(requests, self.history, start, place, model.device)
+            windows = watch_history_windows.load(requests, self.history, start, place, model.device)
             together = model.encode_users(windows).numpy()
         for row in range(0, len(requests), 7):
             one = requests[np.array([row])]

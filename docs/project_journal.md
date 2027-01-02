@@ -226,3 +226,26 @@ The three re-rankers share one interface and pick 10 from the same 30 scored vid
 The model still beats popularity, by less than half of what we first reported. Popularity has the higher GAUC on tab 4, on videos of 18 to 30 seconds, and on videos up to 7 seconds. No intervals were computed for those slices.
 
 **Open.** The promotion check in pull request 16 still uses the per-user mean and needs the same change.
+
+## 2027-01-02 18:31 SGT — Train LightGBM rankers, which do not beat the factorization machine
+
+**Built.** Gradient-boosted trees on 28 inputs: the tab and hour, video details, and counts of earlier long views for the video, its creator, and the person. Two objectives share the inputs and the same 20 tuning tries on April 19-21: `binary` predicts a long view, and `lambdarank` learns an order. Code `f2fe921`, run `lightgbm-pure-v1`.
+
+**A leak, found before any result was reported.** When history updated after every showing, a person's long-view rate fell with each skip and jumped after a long view, so the lowest rate in a list marked the answer. Ranking by lowest rate first had a GAUC of 0.83. Every list now shares one snapshot, and a test guards it. Any later ranker that reads watch history needs the same rule.
+
+**Result on validation** (user-and-tab lists, mean of three seeds).
+
+| Model | GAUC | nDCG@5 | Mean |
+| --- | ---: | ---: | ---: |
+| Popularity | 0.5998 | 0.4186 | 0.5092 |
+| LightGBM `lambdarank` | 0.6042 | 0.4203 | 0.5123 |
+| LightGBM `binary` | 0.6063 | 0.4206 | 0.5135 |
+| Factorization machine | **0.6140** | **0.4221** | **0.5180** |
+
+All six intervals against the factorization machine are below zero. Removing personal history costs `binary` 0.0041 (0.0021 to 0.0061). The factorization machine chose its epoch on validation, which favours it a little.
+
+**Decision.** Keep LightGBM as one of the rankers. The factorization machine stays the score to beat.
+
+## 2027-01-02 18:43 SGT — Rename vague files and add an architecture guide
+
+Files such as `benchmark.py` and `features.py` are now named after what they hold, like `light_gbm.py` and `merge_channels.py`. Folders and commands are unchanged. [architecture.md](architecture.md) describes every file, and a test fails when it misses one. Older entries keep the old names.

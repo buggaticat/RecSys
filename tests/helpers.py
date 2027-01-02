@@ -26,7 +26,7 @@ def make_log(rows: list[tuple[int, ...]], catalog: dict[int, int | None]):
 
     A row may go on with not_interested, play_ms, duration_ms and tab.
     """
-    from recsys.data.log import build_log
+    from recsys.data.impression_log import build_log
     from recsys.data.splits import Impression
 
     return build_log(((f"row:{i}", Impression(*row)) for i, row in enumerate(rows)), catalog)

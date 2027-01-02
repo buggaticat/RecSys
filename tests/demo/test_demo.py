@@ -7,10 +7,10 @@ from collections import Counter
 from importlib.util import find_spec
 from pathlib import Path
 
-from recsys.data.topics import TOPIC_VERSION
-from recsys.demo.bundle import Bundle, Video, load_bundle
-from recsys.demo.recommend import recommend
-from recsys.demo.store import Store
+from recsys.data.interest_topics import TOPIC_VERSION
+from recsys.demo.feed_page import recommend
+from recsys.demo.session_store import Store
+from recsys.demo.video_cards import Bundle, Video, load_bundle
 
 HAS_API = all(find_spec(name) for name in ("fastapi", "httpx"))
 

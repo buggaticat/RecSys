@@ -6,12 +6,12 @@ from dataclasses import dataclass
 import faiss
 import numpy as np
 
-from recsys.data.history import History
-from recsys.data.log import Log, Requests, long_view_requests
+from recsys.data.impression_log import Log, Requests, long_view_requests
 from recsys.data.video_inputs import VideoInputs
-from recsys.models.objectives import SampledSoftmax
+from recsys.data.watch_history import History
 from recsys.models.two_tower import TwoTower, TwoTowerConfig
-from recsys.retrieval.channels.base import VectorChannel
+from recsys.models.two_tower_objectives import SampledSoftmax
+from recsys.retrieval.channels.channel_interface import VectorChannel
 from recsys.retrieval.channels.popularity import long_view_counts
 
 

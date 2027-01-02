@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from recsys.data.topics import MIN_PROBABILITY
+from recsys.data.interest_topics import MIN_PROBABILITY
 
 LENGTHS = 32  # Length groups. Each one is about 40% longer than the one before, and 0 means unknown.
 
