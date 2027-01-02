@@ -31,12 +31,13 @@ The package has one folder per recommendation stage, on top of shared folders th
 | `retrieval` | Channels (`popularity`, `itemcf`, `content`, `two_tower`), exact search, quota merging, and the channel experiment |
 | `filtering` | Hard rules that hide videos between retrieval and pre-ranking: `hard_filter` for one request, `batch` for many |
 | `ranking` | Ranking features and the fine-ranking benchmark |
+| `re_ranking` | MMR, DPP, and SSD, how alike two videos are, and the comparison between them |
 | `models` | The two-tower model with its training objectives, and the factorization machine |
 | `evaluation` | Recall with paired user bootstrap, GAUC, and nDCG@5 |
 | `data` | Splits, catalog eligibility, the impression log, user history, captions, and topics |
 | `config.py`, `artifacts.py`, `parallel.py` | Settings files, input fingerprints, all-or-nothing run folders, and the shared thread pool |
 
-Tests mirror these folders. Settings files are in `configs/`; popularity and retrieval use one each, and ranking still sets its own in code. Documents are in [`docs/`](docs/README.md).
+Tests mirror these folders. Settings files are in `configs/`; popularity, retrieval, and re-ranking use one each, and ranking still sets its own in code. Documents are in [`docs/`](docs/README.md).
 
 **To add a retrieval channel,** subclass `ScoreChannel` or `VectorChannel` in `retrieval/channels`, implement `fit` and `score` or `nearest`, and register it in `retrieval/benchmark.py`.
 
@@ -194,6 +195,31 @@ The seed-0 run trained on 1,141,112 impressions and scored all 124,909 validatio
 | Published TechJam validation reference | 0.6674 | 0.5357 | 0.6016 |
 
 The local model improved the mean by **0.0207**, with a **95% paired user-bootstrap interval of +0.0184 to +0.0232** for the fixed checkpoint on this validation set. Those intervals describe the observed validation population after epoch selection. The overall gain did not hold on every surface. Tab 4 had validation nDCG@5 of 0.5457 for the FM and 0.5467 for popularity across 7,877 impressions. The [run metrics](runs/ranking-pure-v1/metrics.json) contain all duration and surface slices. All 124,909 logits reproduced from the saved weights and encoder. [Published TechJam reference](https://github.com/TimSeah/TikTokTechJam2026/blob/main/docs/problem_statement.md#24-available-resources--data)
+
+## Compare the re-rankers
+
+MMR, DPP, and SSD each pick a page of 10 from the same 30 scored videos, trading score against variety. The fine ranker is not built yet, so the first command trains the two-tower to score the pool saved by the retrieval benchmark.
+
+```powershell
+.\.venv\Scripts\recsys.exe score-candidates --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --retrieval-run runs/retrieval-pure-v7 --output-dir runs/candidates-two-tower-v1
+.\.venv\Scripts\recsys.exe benchmark-re-ranking --splits-dir data/processed/kuairand-pure-v1 --catalog data/raw/kuairand-pure/video_features_basic_pure.csv --metadata-dir data/raw/kuairand-supplement-pure --candidates-run runs/candidates-two-tower-v1 --config configs/re_ranking.yaml --output-dir runs/re-ranking-v2
+```
+
+- **Similarity** is 0.4 for the same main category, 0.2 for the same creator, and 0.4 for overlapping categories and tags. These values and the weights are in [`configs/re_ranking.yaml`](configs/re_ranking.yaml) and have not been tuned.
+- **Equal variety.** The methods measure variety on different scales, so they are compared where their pages are equally varied on average.
+
+Recall@10 on 39,132 validation long views, from score order (variety 0.918) towards the most variety all three can reach (0.987). Score order gets 9.47%.
+
+| Share of the way | MMR | DPP | SSD | DPP minus MMR (95% interval) |
+| --- | ---: | ---: | ---: | ---: |
+| 25% | 9.40% | 9.41% | 9.39% | +0.01 points (-0.04 to 0.06) |
+| 50% | 9.29% | 9.33% | 9.26% | +0.04 points (-0.02 to 0.10) |
+| 75% | 9.13% | 9.20% | 9.06% | +0.07 points (-0.01 to 0.15) |
+
+MMR at weight 0.2 raises the main categories on a page from 6.6 to 7.8 and cuts neighbours that share one from 1.04 to 0.30, for 0.18 points of recall (0.05 to 0.30). MMR takes about 0.4 ms per request, DPP 1.1 ms, and SSD 1.4 ms.
+
+Recall only credits the one video Kuaishou showed. The comparison measures what variety costs and cannot show whether people like it.
+
 ## Explore KuaiRand-Pure
 
 Open [the executed notebook](notebooks/kuairand_pure_eda.ipynb) in VS Code or Jupyter to see the charts and aggregated results. The [EDA report](docs/reports/kuairand_pure_eda.md) explains the findings and the follow-up experiments they motivate.

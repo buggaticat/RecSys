@@ -1,0 +1,20 @@
+# Settings for comparing re-rankers. Each one picks a page of 10 from the same 30 scored videos.
+# Nothing here has been tuned. The comparison shows every weight, and one is chosen afterwards.
+
+slots: 10                 # Videos on the page.
+
+similarity:               # What makes two videos alike. The three parts add up to 1.
+  topic: 0.4              # The same main category, such as "sports".
+  creator: 0.2            # The same creator.
+  content: 0.4            # Overlapping categories and tags, with rarer ones counting more.
+
+ssd_window: 8             # SSD compares a video with this many of the latest picks. MMR and DPP use the whole page.
+
+# How much variety counts against the score, from 0 (score order) to 1 (variety only).
+# The three methods measure variety on different scales, so the same weight means different things.
+weights:
+  mmr: [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+  dpp: [0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 0.9]
+  ssd: [0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 0.9]
+
+compare_at: [0.25, 0.5, 0.75]   # Compare the methods at these shares of the variety that all three can reach.
