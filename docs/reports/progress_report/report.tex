@@ -22,7 +22,7 @@
 \maketitle
 
 \begin{abstract}
-\noindent This project builds a reproducible short-video recommender on the public KuaiRand-Pure dataset. This report covers the work completed so far: a chronological data split, an exploratory analysis, popularity and ranking baselines, four retrieval channels, an offline comparison of three re-rankers, and a local browser feed. Recommending the most popular videos of the last two days recovers 28.05\% of validation long views in 100 candidates. Merging popularity, item-to-item, content and two-tower retrieval produces a pool of about 342 videos that contains 60.53\% of them. On logged impressions, a factorization machine beats popularity by 0.0088 in the mean of GAUC and nDCG@5 (95\% interval 0.0063--0.0112) when videos are compared within one user and feed tab. An earlier version of this report gave 0.0207, most of which was credit for knowing the tab. All results are on validation data; both test sets remain sealed. The pre-ranker and the final ranker have not been built, and the stages are not yet connected.
+\noindent This project builds a reproducible short-video recommender on the public KuaiRand-Pure dataset. This report covers the work completed so far: a chronological data split, an exploratory analysis, popularity and ranking baselines, four retrieval channels, an offline comparison of three re-rankers, and a local browser feed. Recommending the most popular videos of the last two days recovers 28.05\% of validation long views in 100 candidates. Merging popularity, item-to-item, content and two-tower retrieval produces a pool of about 342 videos that contains 60.53\% of them. On logged impressions, a factorization machine beats popularity by 0.0088 in the mean of GAUC and nDCG@5 (95\% interval 0.0063--0.0112) when videos are compared within one user and feed tab. An earlier version of this report gave 0.0207, most of which was credit for knowing the tab. Gradient-boosted trees with watch-history inputs beat popularity but not the factorization machine. All results are on validation data; both test sets remain sealed. The pre-ranker and the final ranker have not been built, and the stages are not yet connected.
 \end{abstract}
 
 \section{Introduction}
@@ -46,7 +46,8 @@ Phase & Scope & Status \\
 1 & Data splits, exploratory analysis, retrieval and ranking baselines & Complete \\
 2A & Optional interests and first browser feed & Demo runs; offline checks open \\
 2B & Candidate retrieval and filtering & Built; content channel under review \\
-3A, 3B & Pre-ranking and fine ranking & Researched, not built \\
+3A & Pre-ranking & Researched, not built \\
+3B & Fine ranking & Tree baseline complete; neural ranker not built \\
 4 & Re-ranking & Three methods compared with a stand-in ranker \\
 5 & End-to-end serving and held-out evaluation & Not started \\
 6 & KuaiRand-27K scale experiment & Not started \\
@@ -250,6 +251,30 @@ The gain is not uniform (Figure~\ref{fig:slices}). The GAUC gain is largest on v
 \label{fig:slices}
 \end{figure}
 
+\subsection{Gradient-boosted trees on watch history}\label{sec:trees}
+
+The factorization machine does not see what a user watched. A second baseline, LightGBM~\cite{lightgbm}, receives 28 inputs: the tab and hour, facts about the video, and counts of earlier impressions and long views for the video, its creator, the user, and the user with each creator, category, length group and tab. Raw identifiers are left out. Two objectives share the same inputs: \texttt{binary} predicts the probability of a long view, and \texttt{lambdarank} learns the order within a user's tab and day. Each had the same 20 random settings, scored on 19--21 April, and the best was refitted on all training days with three seeds.
+
+\textbf{One snapshot per list.} History must be counted at the same moment for every impression in a list. When it was updated after each impression, a user's long-view rate fell with every skip and rose after a long view, so the lowest rate in a list marked the long view. Ranking by the lowest rate first then reached a GAUC of 0.83 on the tuning days. The results here count history once, at the start of 22 April.
+
+\begin{table}[htbp]
+\centering\small
+\caption{LightGBM on standard validation, with one list per user and tab. LightGBM values are means over three seeds. The last column is the range of the three differences in the mean; all six 95\% intervals lie below zero.}
+\label{tab:trees}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Model & GAUC & nDCG@5 & Mean & Minus factorization machine \\
+\midrule
+Popularity & 0.5998 & 0.4186 & 0.5092 & \\
+LightGBM, \texttt{lambdarank} & 0.6042 & 0.4203 & 0.5123 & $-0.0067$ to $-0.0042$ \\
+LightGBM, \texttt{binary} & 0.6063 & 0.4206 & 0.5135 & $-0.0057$ to $-0.0036$ \\
+Factorization machine & \textbf{0.6140} & \textbf{0.4221} & \textbf{0.5180} & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Neither objective beats the factorization machine (Table~\ref{tab:trees}). The two objectives are close, and only one seed of three separates them. Personal history does help the trees: removing it costs \texttt{binary} 0.0041 (95\% interval 0.0021--0.0061). The counts for a user with a particular creator, category, length or tab show no measurable benefit (0.0007, $-0.0009$ to 0.0023). Refreshing the counts each morning and ranking one day at a time leaves the models in the same order.
+
 \section{Browser feed with optional interests}
 
 The first local feed runs in a browser (Figure~\ref{fig:demo}). A viewer can type an interest in English or Chinese, or skip straight to popular videos, then like or dismiss videos and edit interests at any time. The dataset contains no footage, so each video is shown as a text poster built from its caption.
@@ -273,7 +298,7 @@ The first local feed runs in a browser (Figure~\ref{fig:demo}). A viewer can typ
 \label{fig:topics}
 \end{figure}
 
-\textbf{Checks.} All 90 automated tests in the repository pass. Scripted browser checks recorded on 24 December covered 16 window sizes and 43 behaviours, and an accessibility scan of six page states reported no violations. Nobody has yet tested the page on a physical phone or with a screen reader.
+\textbf{Checks.} All 96 automated tests in the repository pass. Scripted browser checks recorded on 24 December covered 16 window sizes and 43 behaviours, and an accessibility scan of six page states reported no violations. Nobody has yet tested the page on a physical phone or with a screen reader.
 
 \section{Retrieval channels}
 
@@ -377,7 +402,7 @@ The methods are nearly tied. MMR is the simplest and fastest, at about 0.4~ms pe
 
 \begin{itemize}
 \item \textbf{Validation only.} The ranking epoch was chosen on the same data used to report it, which favours the factorization machine slightly. Held-out results will come from the sealed test sets.
-\item \textbf{One seed.} The intervals reflect variation between users, not between training runs.
+\item \textbf{One seed,} except for LightGBM. The intervals reflect variation between users, not between training runs.
 \item \textbf{Logged feedback.} A video the user was never shown has no label. Recall measures recovery of long views that the production system made possible, and cannot establish an effect on live users.
 \item \textbf{Two separate evaluations.} Recall@100 covers the whole catalog and the ranking metrics cover only shown videos. The two are not comparable, and the pipeline has not been evaluated end to end.
 \item \textbf{Stand-in scores.} The re-ranking comparison uses scores from the retrieval model, and its similarity weights were set by hand. It should be repeated with the final ranker.
@@ -387,7 +412,7 @@ The methods are nearly tied. MMR is the simplest and fastest, at about 0.4~ms pe
 \section{Next steps}
 
 \begin{enumerate}
-\item Build the final ranker, with gradient-boosted trees as the score to beat, and compare models on lists of one user and one tab.
+\item Build the final ranker, with the factorization machine as the score to beat, and compare models on lists of one user and one tab.
 \item Train the pre-ranker and connect the stages into one feed.
 \item Rerun the channel comparison with two-day popularity.
 \item Test whether stated interests help new viewers, by simulating interests from each user's earlier activity.
@@ -415,6 +440,7 @@ Popularity, last two days & \texttt{abbf15c} & \texttt{runs/popularity-recent-v3
 Retrieval channels & \texttt{4ccbe59} & \texttt{runs/retrieval-pure-v7} \\
 Exploratory analysis & \texttt{5eb79b6} & \texttt{notebooks/kuairand\_pure\_eda.ipynb} \\
 Ranking baseline & \texttt{13696e2} & \texttt{runs/ranking-pure-v3} \\
+LightGBM rankers & \texttt{f2fe921} & \texttt{runs/lightgbm-pure-v1} \\
 Re-ranking & \texttt{f0e0bb9} & \texttt{runs/re-ranking-v2} \\
 Browser feed & \texttt{bd7fe71} & \texttt{runs/demo-v2}. The screenshots also show the home button added in the next change. \\
 \bottomrule
@@ -425,6 +451,7 @@ Browser feed & \texttt{bd7fe71} & \texttt{runs/demo-v2}. The screenshots also sh
 \bibitem{kuairand} C.~Gao et al. KuaiRand: An Unbiased Sequential Recommendation Dataset with Randomly Exposed Videos. CIKM, 2022. \href{https://arxiv.org/abs/2208.08696}{arXiv:2208.08696}. Data: \url{https://zenodo.org/records/10439422}.
 \bibitem{supplement} KuaiRand supplementary captions and categories. \url{https://zenodo.org/records/18159199}.
 \bibitem{fm} S.~Rendle. Factorization Machines. ICDM, 2010.
+\bibitem{lightgbm} G.~Ke et al. LightGBM: A Highly Efficient Gradient Boosting Decision Tree. NeurIPS, 2017.
 \bibitem{techjam} TikTok TechJam 2026 problem statement, mirrored on GitHub. \url{https://github.com/TimSeah/TikTokTechJam2026}.
 \bibitem{instagram} Meta Engineering. Scaling the Instagram Explore Recommendations System. 2023. \url{https://engineering.fb.com/2023/08/09/ml-applications/scaling-instagram-explore-recommendations-system/}.
 \bibitem{taobao} S.~Li et al. Embedding-based Product Retrieval in Taobao Search. 2021. \href{https://arxiv.org/abs/2106.09297}{arXiv:2106.09297}.
