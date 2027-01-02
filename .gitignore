@@ -11,17 +11,3 @@ __pycache__/
 /runs/
 /artifacts/
 /checkpoints/
-
-# Plans, journal and research notes stay on this computer.
-/PROJECT_PLAN.md
-/PROJECT_JOURNAL.md
-/TRAINING_PLAYBOOK.md
-/RESEARCH_READING_LIST.md
-/SYSTEM_DESIGN.md
-/OPTIONAL_INTERESTS_DESIGN.md
-/docs/project_plan.md
-/docs/project_journal.md
-/docs/training_playbook.md
-/docs/design/
-/docs/research/
-/docs/reports/demo_ui_and_agent_skills.md
