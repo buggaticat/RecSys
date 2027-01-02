@@ -4,11 +4,12 @@ import csv
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import numpy as np
 
 from recsys.models.factorization_machine import FactorizationMachine
-from recsys.ranking.benchmark import RankingConfig, _popularity, benchmark_ranking
+from recsys.ranking.benchmark import RankingConfig, _fit, _popularity, benchmark_ranking
 from recsys.ranking.features import FIELDS, ROW_DTYPE, FeatureEncoder
 
 
@@ -26,6 +27,19 @@ class PopularityTest(unittest.TestCase):
         np.testing.assert_allclose(scores["smoothed_popularity"], video)
         # The tabs smooth to 0.3 and 0.7, so the shift is odds of 3/7 or 7/3. The unseen tab 9 has no shift.
         np.testing.assert_allclose(scores["tab_aware_popularity"], [0.5, 9 / 58, 49 / 58, 0.5, 0.7])
+
+
+class EpochChoiceTest(unittest.TestCase):
+    def test_the_epoch_is_chosen_within_tabs(self):
+        # Tab 0 is mostly long views and tab 1 mostly not. Epoch 1 only knows that. Epoch 2 orders each tab correctly.
+        labels = (1, 1, 1, 0, 0, 0, 0, 1)
+        val = np.array([(1, video, 0, video // 4, 1000, label) for video, label in enumerate(labels)], dtype=ROW_DTYPE)
+        epochs = [np.array([5, 6, 7, 8, 3, 2, 1, 0.0]), np.array([3, 2.5, 2, 1, 7, 8, 9, 10.0])]
+        features = np.zeros((len(val), 1), dtype=np.int64)
+        with patch.object(FactorizationMachine, "predict", side_effect=epochs):
+            _, history, best = _fit(features, val["long_view"], features, val, RankingConfig(epochs=2), 1)
+        self.assertGreater(history[0]["primary"], history[1]["primary"])  # Per-user lists would choose epoch 1.
+        self.assertEqual(best, 2)
 
 
 class RankingBenchmarkTest(unittest.TestCase):
@@ -78,5 +92,9 @@ class RankingBenchmarkTest(unittest.TestCase):
                              [f"standard_validation:{i}" for i in range(len(valid))])
             np.testing.assert_array_equal(fm.predict(features), [float(row["fm_logit"]) for row in predictions])
             self.assertAlmostEqual(float(predictions[-1]["smoothed_popularity"]), 0.5)
+            self.assertEqual([int(row["tab"]) for row in predictions], [row[2] for row in valid])
+            # Video 12 was never long-viewed: (0 + 10) / (2 + 20). Tab 1 has the same rate, so its odds count twice.
+            self.assertAlmostEqual(float(predictions[0]["smoothed_popularity"]), 10 / 22)
+            self.assertAlmostEqual(float(predictions[0]["tab_aware_popularity"]), 100 / 244)
             with self.assertRaises(FileExistsError):
                 benchmark_ranking(root, catalog, output)

@@ -58,7 +58,7 @@ We executed the [EDA notebook](../notebooks/kuairand_pure_eda.ipynb) across all 
 
 ## 2026-12-20 13:30 SGT — Train and score the ranking baseline
 
-We added the CPU TechJam-style factorization machine and its smoothed popularity comparison in `c91ecf4`. We kept the five reference inputs and fit duration buckets and vocabularies on standard train alone. Both methods ranked the same standard validation impressions, with test files kept sealed. The FM achieved **0.6671 GAUC** and **0.5358 nDCG@5**, versus **0.6387** and **0.5227** for smoothed popularity. The mean improved by **0.0207** (95% paired user-bootstrap interval **+0.0184 to +0.0232**). Epoch 7 was selected, and checkpoint replay reproduced all 124,909 validation predictions. Nine tests passed. Tab 4 was slightly lower on both scores, so the overall gain is a validation reference with surface variation. [Benchmark and results](../README.md#run-the-ranking-benchmark) · [Local run metrics](../runs/ranking-pure-v1/metrics.json)
+We added the CPU TechJam-style factorization machine and its smoothed popularity comparison in `c91ecf4`. We kept the five reference inputs and fit duration buckets and vocabularies on standard train alone. Both methods ranked the same standard validation impressions, with test files kept sealed. The FM achieved **0.6671 GAUC** and **0.5358 nDCG@5**, versus **0.6387** and **0.5227** for smoothed popularity. The mean improved by **0.0207** (95% paired user-bootstrap interval **+0.0184 to +0.0232**). Epoch 7 was selected, and checkpoint replay reproduced all 124,909 validation predictions. **Superseded on 2027-01-02:** most of this gain is credit for knowing the feed tab, and the gain within one tab is 0.0088. Nine tests passed. Tab 4 was slightly lower on both scores, so the overall gain is a validation reference with surface variation. [Benchmark and results](../README.md#run-the-ranking-benchmark) · [Local run metrics](../runs/ranking-pure-v1/metrics.json)
 
 ## 2026-12-20 14:43 SGT — Serve the first empty-profile feed
 
@@ -194,3 +194,35 @@ We built 13 cases with known answers from pull requests 1, 2, 3, 5, and 6: six g
 The reviewer now judges only what merging would change, confirms a problem before blocking, and keeps its verdict consistent with its findings. Removing a project rule without saying so blocks a merge. The timed-out case passed when rerun.
 
 **Limits.** One of the two earlier false alarms came from the laptop setup, which refused commands that GitHub allows. An intermediate version also got every new case right, so these cases do not show that the last wording changes helped. The planted mistakes were small and written by the same assistant, so real ones may be harder to spot. [Reviewer](../.github/workflows/agent-review.yml)
+
+## 2026-12-29 23:10 SGT — Rebuild the retrieval stage
+
+ItemCF is now a SciPy sparse product. The two-tower is in PyTorch, with a four-layer transformer over the last 256 long views and exact FAISS search. All hiding happens in the filter stage: a skipped video returns after 24 hours, while long-viewed and "not interested" videos stay hidden. Each channel hands over 150 videos.
+
+**Result on validation** (39,132 long views). All channels reach 40.00% Recall@100, and the pool for pre-ranking holds 60.53%. The popularity channel in this comparison still counts all of training, so ItemCF's gain is measured against a weak baseline. [Results](../README.md)
+
+## 2026-12-31 17:45 SGT — Build MMR, DPP and SSD and compare them offline
+
+The three re-rankers share one interface and pick 10 from the same 30 scored videos. The fine ranker is not built, so the two-tower supplies the scores.
+
+**Result on validation** (39,132 requests, one seed, run `re-ranking-v2`). At equal variety they are nearly tied. DPP leads MMR by 0.01 to 0.07 points of Recall@10, and every 95% interval includes zero. MMR is the simplest and fastest, so it is the recommended start, but the choice is open.
+
+**Limits.** Similarity weights and the SSD window were set by hand. Recall only credits videos that were shown, so it measures what variety costs and not whether viewers like it. Rerun this once the real ranker exists.
+
+## 2027-01-02 13:33 SGT — Judge rankers within one user and one tab
+
+**Why.** Part of the factorization machine's lead over popularity was credit for knowing the feed tab, which popularity never saw. About 40% of validation users saw several tabs, and the long-view rate on the five largest runs from 3.5% to 46%.
+
+**Decision.** Keep the popularity formula. Compute GAUC and nDCG@5 for each user and tab, and let that mean pick the epoch and the winning model. Keep per-user numbers to compare with TechJam, and use tab-aware popularity as the comparator there.
+
+**Result on validation** (seed 0, epoch 7 under either grouping, run `ranking-pure-v3`).
+
+| Lists | Comparator | Gain in the mean | 95% interval |
+| --- | --- | ---: | ---: |
+| User and tab | Popularity, either version | **+0.0088** | 0.0063 to 0.0112 |
+| User | Tab-aware popularity | +0.0080 | 0.0057 to 0.0103 |
+| User | Smoothed popularity (earlier claim) | +0.0207 | 0.0184 to 0.0232 |
+
+The model still beats popularity, by less than half of what we first reported. Popularity has the higher GAUC on tab 4, on videos of 18 to 30 seconds, and on videos up to 7 seconds. No intervals were computed for those slices.
+
+**Open.** The promotion check in pull request 16 still uses the per-user mean and needs the same change.
