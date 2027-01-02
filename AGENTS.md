@@ -3,7 +3,8 @@
 ## Project goals
 
 - Build a reproducible, CPU-first short-video recommender. Use KuaiRand-Pure for the first benchmark and KuaiRand-27K for the scale experiment.
-- Test two questions with controlled comparisons. Does video metadata improve retrieval for lightly exposed items? Does an auxiliary like prediction head improve long-view ranking on randomly exposed videos?
+- Let viewers go straight to a usable feed or type and confirm editable interests. Use popularity when both interests and history are empty. Carry both paths through replay and browser checks. See `OPTIONAL_INTERESTS_DESIGN.md`.
+- Compare topic-aware and global popularity in simulated onboarding, exact and HNSW retrieval on the same content vectors, two-tower pre-ranking versus scoring the full retrieved pool, and long-view ranking with and without the like prediction head.
 - Deliver a runnable benchmark, a report with baselines and uncertainty, and a local top-10 feed with replay and latency measurements. A well-supported null result completes the research milestone.
 - Start with one small end-to-end slice. Pin Pure, split the standard log chronologically, and evaluate a training-only popularity baseline before adding learned models.
 - Use `PROJECT_PLAN.md` for scope and phase exit criteria, `TRAINING_PLAYBOOK.md` for experiment decisions and diagnostics, and `SYSTEM_DESIGN.md` for the production architecture exercise.
@@ -11,7 +12,7 @@
 ## Software engineering
 
 - Keep a single installable Python package under `src/recsys`. Use the CLI for repeatable runs and keep argument parsing separate from pipeline logic.
-- Place code with the stage that owns it. The planned boundaries are data and features, evaluation, retrieval, ranking, re-ranking, and serving. Add a module when its phase needs working code. Reuse feature transforms and score calculation across batch and serving.
+- Place code with the stage that owns it. The request stages are retrieval, pre-ranking, ranking, and re-ranking. Keep shared interfaces for catalog eligibility, profile context, evaluation, and serving, and reuse feature transforms across offline and online scoring.
 - Prefer small changes with clear inputs and outputs. Use type hints on interfaces and explicit names for time units, splits, and metrics. Pass paths, seeds, and settings explicitly. Keep Windows and CPU execution working.
 - Validate external files and schema at the boundary. Report failed joins, missing IDs, and dropped rows with counts. Preserve legitimate repeat impressions. When a run can fail partway, publish outputs only after validation and keep retries from silently mixing artifacts.
 - Keep raw data, virtual environments, checkpoints, and generated run outputs out of Git. The plan, journal, playbook, designs, and research notes in `docs/` are public. Keep personal details out of them, including people's employment or résumé history, email addresses, paths containing a username, and chat or session IDs. Use small fixtures where needed for reproducible checks.
@@ -31,7 +32,11 @@
 - Start from simple reproducible baselines. Change one hypothesis at a time and match evaluation rows, available candidates, feature sets where appropriate, training budgets, and seeds. Log the dataset, split, feature and catalog versions, configuration, seeds, artifacts, and validation metric used for selection.
 - Use exact eligible-catalog Recall@100 for the Pure retrieval benchmark. For ranking, compare GAUC and nDCG@5 on shared logged impressions and report exposure policies separately. Preserve denominators, label coverage, and uncertainty. Keep sampled retrieval negatives distinct from observed negative ranking labels.
 - Check duration, prior exposure, and history-length slices as appropriate. Report sample sizes and uncertainty, including inconclusive results. Require external evidence before claiming online gains from offline replay.
-- Verify batch and serving parity on fixed requests. Measure each stage before adding pre-ranking or approximate retrieval, and compare approximate retrieval against exact results on fixed queries when scaling.
+- Verify batch and serving parity on fixed requests. Compare HNSW with exact search and compare the pre-ranking cascade with fine-ranking the full candidate pool. Record the quality and latency tradeoffs before promoting a bundle.
+
+## Project journal
+
+Update `PROJECT_JOURNAL.md` after meaningful decisions, experiments, failed attempts, and milestones. Use Singapore time and include the reason, outcome or open question, and links to relevant runs or commits. Use date-only precision when the recorded time is unknown.
 
 ## Shared workspace
 
