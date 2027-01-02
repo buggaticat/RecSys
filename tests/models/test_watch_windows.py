@@ -18,7 +18,7 @@ class WatchWindowsTest(unittest.TestCase):
         # User 1 long-views videos 0-9, one an hour. User 2 long-views videos 3 and 4 in the same millisecond.
         rows = [(1, video, 20220410, HOUR * (1 + video), 1, 0, 30_000, 60_000, 2) for video in range(10)]
         rows += [(2, 3, 20220410, HOUR * 20, 1), (2, 4, 20220410, HOUR * 20, 1), (2, 5, 20220410, HOUR * 21, 1)]
-        self.log = make_log(rows, {video: 20220401 for video in range(10)})
+        self.log = make_log(rows, dict.fromkeys(range(10), 20220401))
         self.history = History(self.log, self.log.long_view)
         self.requests = long_view_requests(self.log, np.ones(13, dtype=bool))
 

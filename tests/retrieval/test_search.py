@@ -30,7 +30,7 @@ class SearchTest(unittest.TestCase):
         self.log = make_log(
             [(1, 3, 20220410, 1, 1), (2, 3, 20220410, 2, 1), (2, 2, 20220410, 3, 1), (3, 3, 20220410, 4, 0),
              (2, 4, 20220411, 5, 1), (3, 4, 20220411, 5, 1), (4, 4, 20220411, 5, 1)],
-            {video: 20220401 for video in (1, 2, 3, 4)})
+            dict.fromkeys((1, 2, 3, 4), 20220401))
         self.requests = long_view_requests(self.log, self.log.window(20220411, 20220411))
         self.history = History(self.log, self.log.long_view)
 

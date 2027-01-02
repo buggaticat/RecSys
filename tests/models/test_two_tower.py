@@ -24,7 +24,7 @@ class TwoTowerTest(unittest.TestCase):
             user, video = int(rng.integers(8)), int(rng.integers(VIDEOS))
             liked = int(user % 2 == video % 2)
             rows.append((user, video, 20220410, 1000 * (1 + i // 2), liked, 0, 900 * i, 60_000, i % 3))
-        self.log = make_log(rows, {video: 20220401 for video in range(VIDEOS)})
+        self.log = make_log(rows, dict.fromkeys(range(VIDEOS), 20220401))
         self.history = History(self.log, self.log.long_view)
 
     def model(self, seed: int = 0, **changes) -> TwoTower:

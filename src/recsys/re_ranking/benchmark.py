@@ -126,7 +126,8 @@ def benchmark_re_ranking(
         "inputs": inputs.record, "scored_by": scored["scored_by"], "candidates_run": candidates_run.name,
         "config": asdict(config), "seed": seed, "replicates": replicates, "requests": len(requests),
         "users": bootstrap.users, "candidates_per_request": int(videos.shape[1]),
-        "requests_with_target_in_candidates": int(((videos == requests.target[:, None]) & (videos >= 0)).any(axis=1).sum()),
+        "requests_with_target_in_candidates": int(
+            ((videos == requests.target[:, None]) & (videos >= 0)).any(axis=1).sum()),
         "known_share_of_candidates": {
             "topic": float((traits.topic[videos[videos >= 0]] > 0).mean()),
             "creator": float((traits.creator[videos[videos >= 0]] > 0).mean())},
@@ -212,7 +213,8 @@ def at_equal_variety(runs: dict[str, PageMeasures], config: ReRankingConfig, boo
                                  "topics": float(blend["topics"].mean()), "creators": float(blend["creators"].mean()),
                                  "recall_versus_score_order": _change(blend["recall"] - base.recall, bootstrap)}
                         for method, blend in blends.items()},
-            "recall_differences": {f"{first} - {second}": _change(blends[first]["recall"] - blends[second]["recall"], bootstrap)
+            "recall_differences": {f"{first} - {second}": _change(
+                                       blends[first]["recall"] - blends[second]["recall"], bootstrap)
                                    for first, second in (("dpp", "mmr"), ("ssd", "mmr"), ("ssd", "dpp"))},
         }
     return report

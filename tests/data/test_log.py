@@ -15,7 +15,7 @@ class LogTest(unittest.TestCase):
         log = make_log(
             [(7, 10, 20220410, 100, 1), (7, 11, 20220410, 200, 1), (7, 12, 20220410, 200, 1),
              (7, 13, 20220411, 50, 1), (8, 10, 20220410, 150, 1)],
-            {video: 20220401 for video in range(10, 14)},
+            dict.fromkeys(range(10, 14), 20220401),
         )
         requests = long_view_requests(log, np.ones(5, dtype=bool))
         history = History(log, log.long_view)
